@@ -271,6 +271,14 @@ def _entity(minion: Minion, friendly: bool) -> dict:
     # granting enchantment is an opponent's and its card id is hidden.
     if minion.resilient:
         entity["resilient"] = True
+    # The minion's own script data, where a scaling effect keeps its current
+    # size: Land Upheaver's deathrattle is printed +2/+2 and was +42/+42 in
+    # the fight that prompted this. Zeros are omitted, not sent — some
+    # implementations fall back with `??`, which a 0 would defeat, and the tag
+    # reader cannot tell an absent tag from a zero one.
+    for n, value in enumerate(minion.nums, start=1):
+        if value:
+            entity[f"scriptDataNum{n}"] = value
     return entity
 
 
