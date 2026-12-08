@@ -500,3 +500,19 @@ def test_a_minion_without_script_data_sends_none():
     assert snap.friendly.minions[0].nums == ()
     mine = to_battle_info(snap)["playerBoard"]["board"][0]
     assert not any(key.startswith("scriptDataNum") for key in mine)
+
+
+def test_cards_discarded_this_game_reaches_the_simulator():
+    """Tainted Tormentor's bonus is computed by the simulator from this count,
+    not from the minion: without it a fight that was won read as a 100% loss.
+    The tag has no name in the hearthstone package, so it arrives numbered."""
+    b = minimal_bg_game()
+    at = next(i for i, line in enumerate(b.lines) if "BOARD_VISUAL_STATE value=2" in line)
+    b.lines[at:at] = type(b)().tag_change(2, "4768", 54).lines
+    proc = LiveGameProcessor()
+    snap = next(e for e in proc.feed(b.lines) if isinstance(e, ev.CombatStart)).snapshot
+
+    assert snap.friendly.global_info == {"CardsDiscardedThisGame": 54}
+    info = to_battle_info(snap)
+    assert info["playerBoard"]["player"]["globalInfo"] == {"CardsDiscardedThisGame": 54}
+    assert "globalInfo" not in info["opponentBoard"]["player"]
