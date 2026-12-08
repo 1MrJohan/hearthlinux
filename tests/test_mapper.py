@@ -437,3 +437,33 @@ def test_rewards_go_out_in_both_of_firestones_shapes(monkeypatch):
     # only the one that acts in the fight needs package support
     assert info["trackerCombatCardIds"] == ["BG24_Reward_111"]
     assert "questRewards" not in info["opponentBoard"]["player"]
+
+
+def test_resilient_is_read_off_the_live_tag_and_sent():
+    """Patch 37.2: the opponent's granting enchantment has a hidden card id,
+    so the tag on the minion is the only thing that says it halves damage."""
+    b = minimal_bg_game()
+    # as captured: set on the minion as the boards materialize for combat
+    at = next(i for i, line in enumerate(b.lines) if "BOARD_VISUAL_STATE value=2" in line)
+    grant = type(b)().tag_change(8, "KEYWORD_RESILIENT", 1).lines
+    b.lines[at:at] = grant
+    proc = LiveGameProcessor()
+    snap = next(e for e in proc.feed(b.lines) if isinstance(e, ev.CombatStart)).snapshot
+
+    assert [m.resilient for m in snap.opponent.minions] == [True]
+    assert [m.resilient for m in snap.friendly.minions] == [False]
+    info = to_battle_info(snap)
+    assert info["opponentBoard"]["board"][0]["resilient"] is True
+
+
+def test_resilient_is_omitted_rather_than_sent_false():
+    """The simulator knows printed Resilient from the card; a False from us
+    would be a second opinion it has no use for."""
+    info = to_battle_info(snapshot_from_synthetic())
+    assert "resilient" not in info["playerBoard"]["board"][0]
+    assert "resilient" not in info["opponentBoard"]["board"][0]
+
+
+def test_resilient_stays_out_of_the_display_flags():
+    minion = Minion(entity_id=1, card_id="BG37_005", position=1, attack=1, health=4, resilient=True)
+    assert minion.flags == ""

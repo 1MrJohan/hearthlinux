@@ -120,6 +120,10 @@ class Minion:
     mega_windfury: bool = False
     reborn: bool = False
     stealth: bool = False
+    # Half damage, rounded up, when attacked (patch 37.2). Deliberately not in
+    # `flags`: the overlay's pip colours are handoff tokens and there is none
+    # for it. See 2026-12-07-resilient-keyword-design.md.
+    resilient: bool = False
     golden: bool = False
     tier: int = 1
     enchantments: tuple[Enchantment, ...] = ()
@@ -426,6 +430,7 @@ def _minion_from(entity: Card, enchants: dict[int, list[Enchantment]]) -> Minion
         mega_windfury=bool(tag(entity, GameTag.MEGA_WINDFURY)),
         reborn=bool(tag(entity, GameTag.REBORN)),
         stealth=bool(tag(entity, GameTag.STEALTH)),
+        resilient=bool(tag(entity, GameTag.KEYWORD_RESILIENT)),
         golden=tag(entity, GameTag.PREMIUM) > 0,
         tier=tag(entity, GameTag.TECH_LEVEL, 1),
         enchantments=tuple(enchants.get(entity.id, ())),

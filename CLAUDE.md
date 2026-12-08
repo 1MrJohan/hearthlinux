@@ -352,6 +352,13 @@ hero pick resolves.
 | `S` | Stealth | Can't be targeted by attacks until it attacks |
 | `G` | Golden | The triple — 3 copies merge into one with doubled stats |
 
+**Resilient** (patch 37.2: half damage, rounded up, when attacked) is read as
+`Minion.resilient` and sent to the simulator, but has no flag letter — the handoff has no
+pip colour for it. The simulator derives it from the card and from three enchantment ids
+on its own; the live tag still has to be sent, because an opponent's granting enchantment
+arrives with an empty card id. See
+`docs/superpowers/specs/2026-12-07-resilient-keyword-design.md`.
+
 **Tribes / minion types** — Beast, Demon, Dragon, Elemental, Mech, Murloc, Naga, Pirate,
 Quilboar, Undead. Only a rotating subset is in any given lobby. The sidecar accepts
 `gameState.validTribes` and the mapper deliberately does not send it: the log never
