@@ -264,6 +264,17 @@ def _secret(secret: Secret) -> dict:
 
 
 def _entity(minion: Minion, friendly: bool) -> dict:
+    entity = _entity_base(minion, friendly)
+    # True or absent, never False: the simulator ORs in the Resilient it knows
+    # from the card and from enchantment ids, and a missed read here must not
+    # be able to argue with that. The live tag is the only source when the
+    # granting enchantment is an opponent's and its card id is hidden.
+    if minion.resilient:
+        entity["resilient"] = True
+    return entity
+
+
+def _entity_base(minion: Minion, friendly: bool) -> dict:
     return {
         "entityId": minion.entity_id,
         "cardId": minion.card_id or "",
