@@ -127,6 +127,11 @@ class Minion:
     golden: bool = False
     tier: int = 1
     enchantments: tuple[Enchantment, ...] = ()
+    # TAG_SCRIPT_DATA_NUM_1..6 off the minion itself, or () when all are zero.
+    # Where a scaling effect keeps its current size ("Improved by each…"): the
+    # card text and the card DB only ever show the printed base. See
+    # 2026-12-07-minion-script-data-design.md.
+    nums: tuple[int, ...] = ()
 
     @property
     def linked_cards(self) -> int:
@@ -434,7 +439,13 @@ def _minion_from(entity: Card, enchants: dict[int, list[Enchantment]]) -> Minion
         golden=tag(entity, GameTag.PREMIUM) > 0,
         tier=tag(entity, GameTag.TECH_LEVEL, 1),
         enchantments=tuple(enchants.get(entity.id, ())),
+        nums=_minion_nums(entity),
     )
+
+
+def _minion_nums(entity: Card) -> tuple[int, ...]:
+    nums = tuple(tag(entity, t) for t in _SCRIPT_NUMS)
+    return nums if any(nums) else ()
 
 
 # Player-level [DNT] enchantments whose running total the sim applies to

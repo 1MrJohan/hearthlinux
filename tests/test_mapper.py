@@ -467,3 +467,36 @@ def test_resilient_is_omitted_rather_than_sent_false():
 def test_resilient_stays_out_of_the_display_flags():
     minion = Minion(entity_id=1, card_id="BG37_005", position=1, attack=1, health=4, resilient=True)
     assert minion.flags == ""
+
+
+def _game_with_scaled_minion() -> "LogBuilder":
+    """As captured 2026-12-07: the minion is created at its printed value and
+    corrected by TAG_CHANGE in the same burst that materializes the boards."""
+    b = minimal_bg_game()
+    at = next(i for i, line in enumerate(b.lines) if "BOARD_VISUAL_STATE value=2" in line)
+    fix = type(b)()
+    fix.tag_change(7, "TAG_SCRIPT_DATA_NUM_1", 42).tag_change(7, "TAG_SCRIPT_DATA_NUM_2", 40)
+    b.lines[at:at] = fix.lines
+    return b
+
+
+def test_a_minions_script_data_reaches_the_simulator():
+    """Land Upheaver's deathrattle read +42/+42 on the minion and was simulated
+    at the printed +2/+2: a 96% loss forecast for a fight that was won."""
+    proc = LiveGameProcessor()
+    snap = next(
+        e for e in proc.feed(_game_with_scaled_minion().lines) if isinstance(e, ev.CombatStart)
+    ).snapshot
+    assert snap.friendly.minions[0].nums == (42, 40, 0, 0, 0, 0)
+
+    mine = to_battle_info(snap)["playerBoard"]["board"][0]
+    assert (mine["scriptDataNum1"], mine["scriptDataNum2"]) == (42, 40)
+    # zeros are omitted: `?? fallback` in the simulator must still fire
+    assert not any(f"scriptDataNum{n}" in mine for n in (3, 4, 5, 6))
+
+
+def test_a_minion_without_script_data_sends_none():
+    snap = snapshot_from_synthetic()
+    assert snap.friendly.minions[0].nums == ()
+    mine = to_battle_info(snap)["playerBoard"]["board"][0]
+    assert not any(key.startswith("scriptDataNum") for key in mine)

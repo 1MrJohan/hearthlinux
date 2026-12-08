@@ -378,6 +378,17 @@ They get their own labelled group in the Buffs panel and are deliberately not se
 the simulator: by the time you own the minion the buff is already in its live stats, so
 forwarding it would double-count.
 
+**A scaling minion keeps its current size in its own script data, and the simulator
+falls back to the printed value without it.** "Improved by each…" effects live in
+`TAG_SCRIPT_DATA_NUM_1..6` on the minion — Land Upheaver's printed +2/+2 deathrattle read
+42/42 in the fight that exposed this, forecast as a 96% loss and won. `Minion.nums`
+carries all six and the mapper sends the non-zero ones as `scriptDataNum<n>`; 62 minion
+implementations in the package read them. Zeros are omitted because some fall back with
+`??`. A combat copy is *created* at the printed value and corrected by `TAG_CHANGE` in the
+burst after the 1→2 transition, so a snapshot taken any earlier reads a plausible wrong
+number. Nothing here fails closed: the card is implemented, so the catalog passes it. See
+`docs/superpowers/specs/2026-12-07-minion-script-data-design.md`.
+
 **Enchantments** (`CardType.ENCHANTMENT`, `ATTACHED` tag) are how every buff is actually
 represented. A minion's printed stats are almost never its real ones, so **always read
 live `ATK`/`HEALTH` tags, never the card DB's base stats**.

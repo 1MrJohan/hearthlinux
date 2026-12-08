@@ -103,7 +103,12 @@ def _board_json(board) -> str | None:
 
 def _minions_from(raw: list[dict]) -> tuple[Minion, ...]:
     return tuple(
-        Minion(**{**m, "enchantments": tuple(Enchantment(**e) for e in m.get("enchantments", ()))})
+        Minion(**{
+            **m,
+            "enchantments": tuple(Enchantment(**e) for e in m.get("enchantments", ())),
+            # JSON has no tuple; rows from before 2026-12-07 have no key at all
+            "nums": tuple(m.get("nums", ())),
+        })
         for m in raw
     )
 

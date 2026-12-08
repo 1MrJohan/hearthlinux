@@ -498,3 +498,21 @@ def test_a_later_real_prediction_replaces_an_earlier_one(tmp_path):
     ).fetchone()
     assert row == (74, 6, 20, 12000, 530.0, 1.0, "loss", "HERO_02")
     db.close()
+
+
+def test_a_minions_script_data_survives_the_history_round_trip():
+    """Stored as a JSON list; a list would make the rebuilt Minion unequal to
+    the one that was recorded, and unhashable besides."""
+    board = board_from_json(_board_json(_scaled_board()))
+    assert board.minions[0].nums == (42, 40, 0, 0, 0, 0)
+    assert isinstance(board.minions[0].nums, tuple)
+    assert board == _scaled_board()
+
+
+def _scaled_board():
+    events = LiveGameProcessor().feed(minimal_bg_game().lines)
+    import dataclasses
+    from bgtracker.parse import events as ev
+    board = next(e for e in events if isinstance(e, ev.CombatStart)).snapshot.friendly
+    scaled = dataclasses.replace(board.minions[0], nums=(42, 40, 0, 0, 0, 0))
+    return dataclasses.replace(board, minions=(scaled,))
