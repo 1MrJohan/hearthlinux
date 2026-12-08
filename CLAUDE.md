@@ -389,6 +389,15 @@ burst after the 1→2 transition, so a snapshot taken any earlier reads a plausi
 number. Nothing here fails closed: the card is implemented, so the catalog passes it. See
 `docs/superpowers/specs/2026-12-07-minion-script-data-design.md`.
 
+**Some scaling effects are computed by the simulator from a per-player counter instead,
+and the minion's own number is then ignored.** Tainted Tormentor's bonus comes from
+`globalInfo.CardsDiscardedThisGame`; its script data read 165 and the fight was still
+forecast as a 100% loss. That counter is player tag **4768**, which the `hearthstone`
+package has no name for — hslog keeps it under the integer. The simulator reads about
+fifty `globalInfo` counters and `_global_info` sends eleven; the rest are unaudited, and a
+missing one never fails closed. See
+`docs/superpowers/specs/2026-12-07-cards-discarded-counter-design.md`.
+
 **Enchantments** (`CardType.ENCHANTMENT`, `ATTACHED` tag) are how every buff is actually
 represented. A minion's printed stats are almost never its real ones, so **always read
 live `ATK`/`HEALTH` tags, never the card DB's base stats**.

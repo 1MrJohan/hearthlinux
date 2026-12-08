@@ -476,8 +476,17 @@ def _global_info(player) -> dict:
         "PirateHealthBuff": GameTag.BACON_PIRATE_BUFFHEALTHVALUE,
         "TavernSpellAttackBuff": GameTag.TAVERN_SPELL_ATTACK_INCREASE,
         "TavernSpellHealthBuff": GameTag.TAVERN_SPELL_HEALTH_INCREASE,
+        "CardsDiscardedThisGame": _CARDS_DISCARDED_THIS_GAME,
     }
     return {k: tag(player, t) for k, t in src.items() if tag(player, t)}
+
+
+# Cards this player has discarded this game. hearthstone 9.24.0 has no name
+# for the tag, so hslog keeps it under its number. Identified from the log:
+# it sat at 54 while Tainted Tormentor read 165 = 3 x (1 + 54), and the two
+# moved together for the rest of the game. See
+# 2026-12-07-cards-discarded-counter-design.md.
+_CARDS_DISCARDED_THIS_GAME = 4768
 
 
 _SCRIPT_NUMS = (
