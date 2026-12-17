@@ -173,6 +173,9 @@ class Standings:
 @dataclass(frozen=True)
 class GameEnd:
     placement: int | None
+    # Some final fights never transition back to the shop. Only include
+    # eliminations observed during that fight, excluding a local concede.
+    eliminated: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)

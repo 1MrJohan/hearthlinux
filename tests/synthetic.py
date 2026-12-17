@@ -243,3 +243,23 @@ def amalgam_play(*, extra_end: bool, card_id: str = "BG37_Giant_911") -> LogBuil
     game.tag_change("GameEntity", "TURN", 2)
     game.tag_change("GameEntity", "BOARD_VISUAL_STATE", 2)
     return game
+
+
+def final_combat(victim: int | None = 4, *, concede: bool = False) -> LogBuilder:
+    """December 16: lethal damage, GRAVEYARD and COMPLETE without another shop."""
+    b = minimal_bg_game()
+    del b.lines[-4:]  # replace the shop/combat round trip and placement
+    b.tag_change(2, "CONTROLLER", 1)
+    b.tag_change(2, "HERO_ENTITY", 4)
+    b.tag_change(4, "PLAYER_ID", 5)
+    b.tag_change(5, "PLAYER_ID", 6)
+    b.tag_change("GameEntity", "TURN", 28)
+    b.tag_change("GameEntity", "BOARD_VISUAL_STATE", 2)
+    if concede:
+        b.tag_change(2, "3479", 1)
+    if victim:
+        b.tag_change(victim, "DAMAGE", 43)
+        b.tag_change(victim, "ZONE", "GRAVEYARD")
+    b.tag_change("GameEntity", "STATE", "COMPLETE")
+    b.tag_change(4, "PLAYER_LEADERBOARD_PLACE", 1 if victim == 5 else 3)
+    return b

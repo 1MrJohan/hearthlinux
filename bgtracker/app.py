@@ -136,7 +136,8 @@ class Pipeline:
                     self._shop_board = board
                     if not historical:
                         self._schedule_shop_forecast()
-                case ev.GameEnd(placement=place):
+                case ev.GameEnd(placement=place, eliminated=eliminated):
+                    self._save_final_combat(eliminated)
                     self._cancel_shop_forecast()
                     self._next_opponent = None
                     self._shop_board = None
@@ -326,6 +327,24 @@ class Pipeline:
                 status.sidecar_up = False
                 self.notice("sim", self.SIM_DOWN)
             return None, describe_failure(exc)
+
+    def _save_final_combat(self, eliminated: frozenset[int]) -> None:
+        # A lethal can go straight to COMPLETE without the shop transition
+        # that normally emits CombatEnd. Preserve the starting boards and
+        # forecast without inventing an end snapshot, damage or a tie.
+        if self._pending is None:
+            return
+        start, prediction = self._pending
+        self._pending = None
+        if not self.db or not self._game_id:
+            return
+        outcome = None
+        if start.friendly and start.friendly.bg_player_id in eliminated:
+            outcome = "loss"
+        elif (start.opponent and not is_ghost(start.opponent)
+              and start.opponent.bg_player_id in eliminated):
+            outcome = "win"
+        self.db.record_combat(self._game_id, start, prediction, outcome)
 
     def _finish_combat(
         self, end_snap: BoardSnapshot, eliminated: frozenset[int] = frozenset()

@@ -11,7 +11,7 @@ from bgtracker.state.game import (
     BoardSnapshot, Enchantment, Minion, PlayerBoard, Quest, QuestReward, Secret, Trinket,
 )
 
-from .synthetic import minimal_bg_game
+from .synthetic import final_combat, minimal_bg_game
 
 
 def _board(pid, hp, armor=0, hero="H", bg_pid=None):
@@ -545,3 +545,43 @@ def test_resim_failure_identifies_the_exact_combat(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(resim.SimClient, "from_config", lambda *a, **kw: SlowSimulator())
     asyncio.run(resim.resim(path, limit=1))
     assert f"combat {latest}, turn 6: simulation failed" in capsys.readouterr().out
+
+
+def test_game_end_records_pending_combat_with_original_odds_once(tmp_path):
+    class Simulator:
+        async def simulate(self, info, on_partial):
+            return SimResult(won_percent=13.5, tied_percent=2, lost_percent=84.5,
+                             avg_damage_won=12, avg_damage_lost=13, sims_run=8000,
+                             sim_ms=2087, lost_lethal_percent=84.5)
+
+    db = HistoryDB(tmp_path / "history.db")
+    pipeline = Pipeline(sim=Simulator(), db=db)
+    game = final_combat()
+    proc = LiveGameProcessor()
+    asyncio.run(pipeline.handle(proc.feed(game.lines[:-1])))
+    asyncio.run(pipeline.handle(proc.feed(game.lines[-1:])))
+    assert db.conn.execute("SELECT placement, final_turn FROM games").fetchall() == [(3, 14)]
+    # A catch-up without a new forecast must preserve the live one.
+    asyncio.run(pipeline.handle(LiveGameProcessor().feed(game.lines), historical=True))
+    rows = db.conn.execute(
+        "SELECT turn, outcome, predicted_win, predicted_tie, predicted_loss, sims_run,"
+        " sim_ms, predicted_lost_lethal, my_board, opp_board FROM combats"
+    ).fetchall()
+    assert len(rows) == 1
+    assert rows[0][:8] == (14, "loss", 13.5, 2, 84.5, 8000, 2087, 84.5)
+    assert board_from_json(rows[0][8]).health == 40
+    assert board_from_json(rows[0][9]).bg_player_id == 6
+    db.close()
+
+
+def test_final_combat_only_scores_observed_eliminations(tmp_path):
+    for case, game, outcome in (
+        ("win", final_combat(5), "win"),
+        ("unknown", final_combat(None), None),
+        ("concede", final_combat(concede=True), None),
+    ):
+        db = HistoryDB(tmp_path / case)
+        pipeline = Pipeline(sim=None, db=db)
+        asyncio.run(pipeline.handle(LiveGameProcessor().feed(game.lines), historical=True))
+        assert db.conn.execute("SELECT turn, outcome FROM combats").fetchall() == [(14, outcome)]
+        db.close()

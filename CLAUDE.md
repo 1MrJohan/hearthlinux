@@ -511,6 +511,11 @@ tends to reintroduce a fixed bug.
   is recorded as a genuine `'loss'`, which is why the loss check runs *before* the ghost
   check. Calibration excludes ghost fights via the `combats.opponent_is_ghost` flag rather
   than the outcome, because scoring only the legible ones would bias the table toward losses.
+- **The last fight may have no shop transition.** Both December 16 games
+  went from turn 14 combat to lethal damage and COMPLETE. On GameEnd the
+  pipeline saves any pending starting boards and forecast before closing
+  the game. Only newly eliminated player IDs can establish a result there.
+  A local concede or insufficient evidence leaves the outcome unknown.
 - **Placement tags land a few packets *after* the `STATE = COMPLETE`** tag, so `GameEnd`
   is deferred until one appears (or flushed by `finalize()`).
 - **An unknown `GameTag` silently drops the whole log line.** hslog resolves tags through

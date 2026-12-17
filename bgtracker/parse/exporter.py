@@ -114,6 +114,7 @@ class BGExporter(EntityTreeExporter):
         # Elimination is permanent, but a Kel'Thuzad ghost fight reuses the
         # dead player's hero entity and can reset its HP — latch deaths here.
         self._dead_player_ids: set[int] = set()
+        self._dead_at_combat_start: frozenset[int] = frozenset()
         self._shop_dirty = False
         self._shop_board = None
         # (entries, shop, gold, rerolls) — seeded empty so the first read of an
@@ -288,6 +289,7 @@ class BGExporter(EntityTreeExporter):
                 if value == COMBAT:
                     # The opponent's board may materialize a few packets after
                     # the flag flips; emission is deferred until it exists.
+                    self._dead_at_combat_start = frozenset(self._dead_player_ids)
                     self._pending_combat = True
                     self._shop_board = None   # next shop phase re-reports fresh
                     self.maybe_emit_combat()
@@ -439,8 +441,14 @@ class BGExporter(EntityTreeExporter):
             return
         placement = self.friendly_placement()
         if placement:
-            self._end_emitted = True
-            self._emit(ev.GameEnd(placement=placement))
+            self._emit_end(placement)
+
+    def _emit_end(self, placement: int | None) -> None:
+        self._end_emitted = True
+        eliminated = frozenset()
+        if self._board_state == COMBAT and not self._conceded:
+            eliminated = frozenset(self._dead_player_ids) - self._dead_at_combat_start
+        self._emit(ev.GameEnd(placement=placement, eliminated=eliminated))
 
     def finalize(self):
         """Flush a pending GameEnd even if no placement ever appeared.
@@ -448,9 +456,7 @@ class BGExporter(EntityTreeExporter):
         A conceded game whose place never changed after the marker was already
         at its final place, so that one is flushed with it."""
         if (self._ended or self._conceded) and not self._end_emitted:
-            self._end_emitted = True
-            placement = self.friendly_placement() if self._conceded else None
-            self._emit(ev.GameEnd(placement=placement))
+            self._emit_end(self.friendly_placement() if self._conceded else None)
 
 
 @dataclass
