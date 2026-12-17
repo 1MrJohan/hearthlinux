@@ -198,3 +198,45 @@ def test_quests_and_rewards_are_checked_despite_firestones_pascal_case():
         {}, [], [], combat_ids=["NEW_QUEST", "NEW_REWARD"],
         quests=["NEW_QUEST"], rewards=["NEW_REWARD"],
     ) == {"missingData": [], "unsupported": ["NEW_QUEST", "NEW_REWARD"]}
+
+
+def test_card_refresh_rejects_error_documents_before_cache_replacement():
+    script = """
+import assert from 'node:assert/strict';
+import { validateCardData } from './sidecar/compatibility.mjs';
+for (const body of ['<html>', '{}', '[]', '[null]', '[{"id":"bad"}]']) {
+    assert.throws(() => validateCardData(body));
+}
+validateCardData('[{"id":"BG25_016","name":"Straight Shot"}]');
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, check=True)
+
+
+def test_timewarp_cache_preserves_firestone_draws_and_scans_once_per_cost():
+    script = """
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { cacheTimewarpPools } from './sidecar/timewarp.mjs';
+const require = createRequire(join(process.cwd(), 'sidecar', 'package.json'));
+const { withRng, createSeededRng } = require('@firestone-hs/simulate-bgs-battle');
+const { CardsData } = require('@firestone-hs/simulate-bgs-battle/dist/cards/cards-data.js');
+const records = [
+    {id: 'default'}, {id: 'four', techLevel: 4, cost: 1},
+    {id: 'major', techLevel: 5}, {id: 'premium', premium: true},
+    {id: 'two', cost: 2}, {id: 'ordinary', mechanics: []},
+].map(card => ({mechanics: ['BACON_TIMEWARPED'], ...card}));
+let scans = 0;
+const cards = {getCards: () => { scans++; return records; }};
+const data = new CardsData(cards, false);
+const draw = () => withRng(createSeededRng(42), () => Array.from(
+    {length: 100}, (_, i) => data.getRandomMinorTimewarpCard([undefined, 1, 2, 3][i % 4])
+));
+const expected = draw();
+assert.deepEqual(new Set(expected), new Set(['default', 'four', 'two', undefined]));
+scans = 0;
+cacheTimewarpPools(data, cards);
+assert.deepEqual(draw(), expected);
+assert.equal(scans, 3);
+"""
+    subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, check=True)

@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { parentPort, workerData } from 'node:worker_threads';
 
 import { checkBattleCompatibility, implementedCardIds } from './compatibility.mjs';
+import { cacheTimewarpPools } from './timewarp.mjs';
 
 const require = createRequire(import.meta.url);
 const { simulateBattle, assignCards } = require('@firestone-hs/simulate-bgs-battle');
@@ -33,6 +34,7 @@ cards.initializeCardsDbFromCards(JSON.parse(readFileSync(workerData.cardsFile, '
 assignCards(cards);
 const cardsData = new CardsData(cards);
 cardsData.inititialize(); // [sic] — typo is in the upstream API
+cacheTimewarpPools(cardsData, cards);
 
 // Partials exist to put a number on screen fast, not to animate a counter.
 // Anything tighter than this is churn the UI cannot use.
@@ -76,7 +78,8 @@ function run(jobId, shard, input, sims) {
             // they cost a third of the throughput and over a gigabyte of heap
             // on a late-game board (measured 3039 -> 4695 sims/s).
             includeOutcomeSamples: false,
-            hideMaxSimulationDurationWarning: true,
+            // In 2.1.4 hiding the warning also disables the time limit.
+            hideMaxSimulationDurationWarning: false,
             ...input.options,
         },
     };

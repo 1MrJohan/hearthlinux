@@ -112,3 +112,69 @@ def test_unknown_future_combat_card_returns_structured_error():
             await sim.close()
 
     asyncio.run(run())
+
+
+def test_patch_3722_straight_shot_and_unholy_ritual():
+    async def run():
+        sim = SimClient(sims=100, workers=1, shop_workers=0)
+        try:
+            info = to_battle_info(snapshot_from_synthetic())
+            # A second minion guarantees Straight Shot attacks first. The
+            # first swing pops both shields, the second leaves the 1/4 alive.
+            # Stripping Shield on Rally instead would win the fight.
+            board = info["playerBoard"]["board"]
+            board.append(dict(board[0], entityId=101, attack=0, health=1))
+            board[0].update(cardId="BG25_016", attack=2, health=1,
+                            divineShield=True, windfury=True)
+            target = info["opponentBoard"]["board"][0]
+            target.update(health=4, divineShield=True)
+            assert (await sim.simulate(info)).lost_percent == 100
+
+            # A 2/3 survives a 1/2 and one Skeleton. Two would force a tie.
+            info = to_battle_info(snapshot_from_synthetic())
+            target = info["opponentBoard"]["board"][0]
+            target.update(health=2, enchantments=[
+                {"cardId": "BG37_900e", "tagScriptDataNum1": 0, "timing": 0}
+            ])
+            assert (await sim.simulate(info)).won_percent == 100
+            target["enchantments"][0]["tagScriptDataNum1"] = 2
+            assert (await sim.simulate(info)).tied_percent == 100
+        finally:
+            await sim.close()
+
+    asyncio.run(run())
+
+
+def test_goldrinn_bonus_applies_to_beasts_summoned_in_combat():
+    async def run():
+        sim = SimClient(sims=100, workers=1, shop_workers=0)
+        try:
+            info = to_battle_info(snapshot_from_synthetic())
+            # Rat Pack dies on contact. Seven 1/1 Rats cannot finish the
+            # remaining 10 health, but 7/7 Rats can.
+            info["playerBoard"]["board"][0].update(cardId="BG_CFM_316", attack=8, health=8)
+            info["opponentBoard"]["board"][0].update(attack=9, health=18)
+            assert (await sim.simulate(info)).lost_percent == 100
+            info["playerBoard"]["player"]["globalInfo"] = {
+                "GoldrinnBuffAtk": 6, "GoldrinnBuffHealth": 6,
+            }
+            assert (await sim.simulate(info)).won_percent == 100
+        finally:
+            await sim.close()
+
+    asyncio.run(run())
+
+
+def test_worker_honors_firestone_duration_before_watchdog():
+    async def run():
+        sim = SimClient(workers=1, shop_workers=0, sims=40000)
+        try:
+            info = to_battle_info(snapshot_from_synthetic())
+            info["options"] = {"maxAcceptableDuration": 1}
+            result = await sim.simulate(info)
+            assert 0 < result.sims_run < 40000
+            assert result.lost_percent == 100
+        finally:
+            await sim.close()
+
+    asyncio.run(run())

@@ -71,7 +71,10 @@ async def replay(settings: SettingsService, path: Path, with_odds: bool, record:
                     await pipeline.handle(processor.feed(batch))
                     batch = []
             await pipeline.handle(processor.feed(batch))
+        await pipeline.handle(processor.finalize())
     finally:
+        if pipeline.db is not None:
+            pipeline.db.close()
         if sim:
             await sim.close()
 

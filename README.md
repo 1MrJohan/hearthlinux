@@ -25,6 +25,21 @@ Power/Bob logging — **restart Hearthstone once** after that.
 Run Hearthstone in **borderless windowed** mode (exclusive fullscreen can
 cover the overlay).
 
+## Updating for [Battlegrounds 37.2.2](https://hearthstone.blizzard.com/en-us/news/24323167/3722-patch-notes)
+
+From an existing checkout, refresh the simulator and check its version.
+
+```bash
+(cd sidecar && npm install)
+.venv/bin/python -m bgtracker doctor
+```
+
+Restart the tracker to load Firestone 2.1.4. This version preserves Divine
+Shield, Venomous and Windfury against Sin’dorei Straight Shot and defaults
+Unholy Ritual to one Skeleton. New snapshots also carry the observed Beast
+bonus into combat summons. Old history lacks that counter, so replaying
+stored boards cannot reconstruct it.
+
 ## Usage
 
 ```bash
@@ -117,12 +132,9 @@ Hearthstone (Wine/Proton) → Power.log → tailer → hslog exporter → typed 
   HP/armor, attached enchantments, the friendly hand, equipped trinkets, and
   combat secrets, plus the lobby-wide tribe buffs (`globalInfo`). A secret
   whose identity is not exposed suppresses the forecast rather than being
-  silently omitted. Still unmapped: `validTribes`,
-  anomalies, and quests — recruit-only omissions are already reflected in the
-  live board. Hero
-  powers are excluded **on purpose**: the simulator needs per-power `info`
-  state, and sending a bare id makes it misapply even non-combat powers
-  (verified swinging a 16% combat to 0%). If a visible hero power or card has
+  silently omitted. The mapper forwards observed quest progress, rewards
+  and six supported combat hero powers. It leaves out the lobby tribe list
+  and anomalies. If a visible hero power or card has
   a current-combat effect the pinned package cannot represent, odds are shown
   as unavailable instead of as a confidently wrong number. Next-opponent odds
   are also cleared as soon as your board changes and replaced with an explicit

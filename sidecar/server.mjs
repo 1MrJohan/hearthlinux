@@ -14,14 +14,14 @@
 // ~350 MB a card DB resolves to is paid once per worker and not once extra here.
 
 import { createRequire } from 'node:module';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
 import { lanes, notReady } from './lanes.mjs';
-import { cacheIsFresh } from './compatibility.mjs';
+import { cacheIsFresh, validateCardData } from './compatibility.mjs';
 
 const require = createRequire(import.meta.url);
 
@@ -59,8 +59,15 @@ async function ensureCardsFile() {
             const res = await fetch(url);
             if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
             const text = await res.text();
+            validateCardData(text);
             mkdirSync(CACHE_DIR, { recursive: true });
-            writeFileSync(CARDS_CACHE, text);
+            const temp = CARDS_CACHE + '.' + process.pid + '.tmp';
+            try {
+                writeFileSync(temp, text);
+                renameSync(temp, CARDS_CACHE);
+            } finally {
+                rmSync(temp, { force: true });
+            }
             return CARDS_CACHE;
         } catch (e) {
             lastErr = e;

@@ -8,7 +8,7 @@ from hearthstone.enums import CardType
 from bgtracker.data import cards
 from bgtracker.state.game import BoardSnapshot, Minion, Quest, QuestReward, Secret
 
-from .synthetic import deity_bg_game, minimal_bg_game, secret_bg_game
+from .synthetic import LogBuilder, deity_bg_game, goldrinn_game, minimal_bg_game, secret_bg_game
 
 
 def snapshot_from_synthetic() -> BoardSnapshot:
@@ -469,7 +469,7 @@ def test_resilient_stays_out_of_the_display_flags():
     assert minion.flags == ""
 
 
-def _game_with_scaled_minion() -> "LogBuilder":
+def _game_with_scaled_minion() -> LogBuilder:
     """As captured 2026-12-07: the minion is created at its printed value and
     corrected by TAG_CHANGE in the same burst that materializes the boards."""
     b = minimal_bg_game()
@@ -516,3 +516,12 @@ def test_cards_discarded_this_game_reaches_the_simulator():
     info = to_battle_info(snap)
     assert info["playerBoard"]["player"]["globalInfo"] == {"CardsDiscardedThisGame": 54}
     assert "globalInfo" not in info["opponentBoard"]["player"]
+
+
+def test_goldrinn_uses_the_bonus_before_combat_triggers():
+    events = LiveGameProcessor().feed(goldrinn_game().lines)
+    info = to_battle_info(next(e.snapshot for e in events if isinstance(e, ev.CombatStart)))
+    bonus = info["playerBoard"]["player"]["globalInfo"]
+    assert (bonus["GoldrinnBuffAtk"], bonus["GoldrinnBuffHealth"]) == (32, 28)
+    assert "GoldrinnBuffAtk" not in info["opponentBoard"]["player"].get("globalInfo", {})
+    assert info["playerBoard"]["board"][0]["attack"] == 2
