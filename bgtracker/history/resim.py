@@ -44,7 +44,7 @@ class Row:
 
 def _rows(conn, limit: int | None) -> list[tuple]:
     sql = (
-        "SELECT turn, opponent_hero, outcome, predicted_win, my_board, opp_board"
+        "SELECT turn, opponent_hero, outcome, predicted_win, my_board, opp_board, id"
         " FROM combats"
         " WHERE my_board IS NOT NULL AND opp_board IS NOT NULL"
         # The flag, not the outcome: a ghost fight that cost HP is recorded as a
@@ -87,7 +87,7 @@ async def resim(path: Path = DB_FILE, limit: int | None = None) -> str:
 
     results: list[Row] = []
     try:
-        for turn, opp_hero, outcome, then, my_json, opp_json in stored:
+        for turn, opp_hero, outcome, then, my_json, opp_json, combat_id in stored:
             snapshot = BoardSnapshot(
                 turn=turn,
                 friendly=board_from_json(my_json),
@@ -103,7 +103,7 @@ async def resim(path: Path = DB_FILE, limit: int | None = None) -> str:
                     row.sim_ms = current.sim_ms
                 except Exception as exc:  # a board the current mapper chokes on is a finding
                     row.now = None
-                    print(f"  turn {turn}: simulation failed: {exc!r}")
+                    print(f"  combat {combat_id}, turn {turn}: simulation failed: {exc!r}")
             results.append(row)
     finally:
         await sim.close()

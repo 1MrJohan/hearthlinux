@@ -3,7 +3,7 @@ from hearthstone.enums import GameTag
 from bgtracker.parse import events as ev
 from bgtracker.parse.exporter import LiveGameProcessor
 
-from .synthetic import LogBuilder, minimal_bg_game, quest_bg_game, secret_bg_game
+from .synthetic import LogBuilder, amalgam_play, minimal_bg_game, quest_bg_game, secret_bg_game
 
 
 # Emitted whenever their underlying state moves, so how many arrive is a
@@ -16,6 +16,18 @@ def feed_all(lines):
     proc = LiveGameProcessor()
     out = proc.feed(lines)
     return proc, out
+
+
+def test_replay_eof_flushes_only_a_completed_game_once():
+    game = minimal_bg_game()
+    del game.lines[-2]  # no placement
+    proc, events = feed_all(game.lines)
+    assert not any(isinstance(event, ev.GameEnd) for event in events)
+    assert proc.finalize() == [ev.GameEnd(placement=None)]
+    assert proc.finalize() == []
+
+    unfinished, _ = feed_all(game.lines[:-1])
+    assert unfinished.finalize() == []
 
 
 def test_minimal_game_event_sequence():
@@ -492,3 +504,18 @@ def test_a_quest_is_not_a_secret_and_a_reward_in_play_is_read():
     assert mine.quest_rewards == ()
     [reward] = theirs.quest_rewards
     assert (reward.card_id, reward.entity_id, reward.num1) == ("BG24_Reward_111", 10, 4)
+
+
+def test_amalgam_extra_end_across_batches_preserves_next_combat(caplog):
+    for extra in (False, True):
+        lines = amalgam_play(extra_end=extra).lines
+        proc = LiveGameProcessor()
+        events = proc.feed(lines[:-3]) + proc.feed(lines[-3:])
+        [start] = [event for event in events if isinstance(event, ev.CombatStart)]
+        assert start.snapshot.friendly.minions[0].attack == 9
+    assert "Orphaned BLOCK_END" not in caplog.text
+
+
+def test_unrelated_orphan_still_warns(caplog):
+    feed_all(amalgam_play(extra_end=True, card_id="BG_EX1_506").lines)
+    assert "Orphaned BLOCK_END" in caplog.text

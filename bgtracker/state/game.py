@@ -450,12 +450,13 @@ def _minion_nums(entity: Card) -> tuple[int, ...]:
 
 # Player-level [DNT] enchantments whose running total the sim applies to
 # minions summoned mid-combat, as (NUM_1 key, NUM_2 key) in BgsPlayerGlobalInfo
-# terms — the same entities read_played_buffs shows in the Buffs panel, and the
-# same read Firestone's converter does. Undead only ever sets NUM_1 ("Give
-# Attack to Undead"). See 2026-09-29-board-buff-global-info-design.md.
+# terms. Undead only sets NUM_1 because its bonus is attack only.
+# See 2026-09-29-board-buff-global-info-design.md.
 _BOARD_BUFF_ENCHANTS = {
     "BG25_011pe": ("UndeadAttackBonus", None),
     "BG31_808pe": ("BeetleAttackBuff", "BeetleHealthBuff"),
+    # Persistent Beast bonus, distinct from the Beast Tavern shop buff.
+    "BG34_Giant_362pe": ("GoldrinnBuffAtk", "GoldrinnBuffHealth"),
 }
 
 

@@ -359,7 +359,7 @@ on its own; the live tag still has to be sent, because an opponent's granting en
 arrives with an empty card id. See
 `docs/superpowers/specs/2026-12-07-resilient-keyword-design.md`.
 
-**Tribes / minion types** — Beast, Demon, Dragon, Elemental, Mech, Murloc, Naga, Pirate,
+**Tribes / minion types** — Aberration, Beast, Demon, Dragon, Elemental, Mech, Murloc, Naga, Pirate,
 Quilboar, Undead. Only a rotating subset is in any given lobby. The sidecar accepts
 `gameState.validTribes` and the mapper deliberately does not send it: the log never
 names the lobby's tribes, and a guessed list would exclude a real one — see
@@ -369,7 +369,10 @@ the Buffs panel and forwards to the sim as `globalInfo`: Blood Gem (Quilboar), E
 Pirate, and Tavern Spell. Undead attack and Beetle Army have no player *tag*, but each has
 a player-level `[DNT]` enchantment (`BG25_011pe`, `BG31_808pe`) holding the running total
 in `NUM_1/2`; those go to the sim as `UndeadAttackBonus` / `BeetleAttack/HealthBuff`, which
-it applies to every Undead and Beetle summoned mid-combat. See
+it applies to every Undead and Beetle summoned mid-combat. The same projection
+reads the persistent Beast bonus from `BG34_Giant_362pe` and forwards
+`GoldrinnBuffAtk` and `GoldrinnBuffHealth` for newly summoned Beasts. See
+`docs/superpowers/specs/2026-12-16-goldrinn-bonus-design.md` and
 `docs/superpowers/specs/2026-09-29-board-buff-global-info-design.md`.
 
 **Tavern shop buffs** (Nomi, Dune Dweller and friends) buff minions *while they sit in
@@ -380,7 +383,7 @@ forwarding it would double-count.
 
 **A scaling minion keeps its current size in its own script data, and the simulator
 falls back to the printed value without it.** "Improved by each…" effects live in
-`TAG_SCRIPT_DATA_NUM_1..6` on the minion — Land Upheaver's printed +2/+2 deathrattle read
+`TAG_SCRIPT_DATA_NUM_1..6` on the minion — Land Upheaver's pre-37.2.2 +2/+2 deathrattle read
 42/42 in the fight that exposed this, forecast as a 96% loss and won. `Minion.nums`
 carries all six and the mapper sends the non-zero ones as `scriptDataNum<n>`; 62 minion
 implementations in the package read them. Zeros are omitted because some fall back with
@@ -520,6 +523,11 @@ tends to reintroduce a fixed bug.
   is therefore a **direct** dependency with a floor, not a transitive detail: hslog
   requires it unpinned, so an existing venv satisfies it forever and never upgrades.
   After a patch, grep the tracker log for `parser choked` before trusting a snapshot.
+- **Timewarped Amalgam of the Deep** (`BG37_Giant_911`) can emit a redundant
+  `BLOCK_END` after its shop choice. In the December 15 log the attack closes,
+  PLAY closes early, and the player options counter arrives at the root after
+  the follow-up triggers. Ignore only that trailing close in the same burst.
+  Normal nested counters still require the close. Keep other orphans visible.
 - **A fresh `LogParser` per `CREATE_GAME`.** A session log holds many games and hslog's
   player registry corrupts the entity tree when battletags reappear with new player ids.
 - **Tavern shop buffs are enchantments, not counters, and both ways of reading them the
@@ -596,6 +604,14 @@ the sidecar inherits `BGTRACKER_SIM_WORKERS=<n>` from the shell and reads it its
 cost *accuracy*. Every combat recorded before the efficiency-core move is a flat 8000, so
 any row below that is the simulator being starved into a truncated run — a noisier number,
 not a wrong one, but the signal that a scheduling default has gone too far.
+
+Simulation failures include the combat row ID so a single board can be
+isolated even when many games reached the same turn. Firestone 2.1.4 scans
+the whole database on every Timewarped Traveler trigger. The worker caches
+the eligible pool by cost and calls the original random picker on each draw.
+Recheck `sidecar/timewarp.mjs` against `getRandomMinorTimewarpCard` on a pin
+change. Keep `hideMaxSimulationDurationWarning` false on 2.1.4 because the
+same flag disables the time limit. The worker's stderr stays captured.
 
 Two operational gotchas for `resim`, both learned the hard way:
 

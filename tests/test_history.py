@@ -516,3 +516,32 @@ def _scaled_board():
     board = next(e for e in events if isinstance(e, ev.CombatStart)).snapshot.friendly
     scaled = dataclasses.replace(board.minions[0], nums=(42, 40, 0, 0, 0, 0))
     return dataclasses.replace(board, minions=(scaled,))
+
+
+def test_resim_failure_identifies_the_exact_combat(tmp_path, monkeypatch, capsys):
+    from bgtracker.config import Config
+    from bgtracker.history import resim
+
+    path = tmp_path / "history.db"
+    db = HistoryDB(path)
+    for name in ("a", "b"):
+        db.record_combat(db.start_game(name), BoardSnapshot(
+            turn=6, friendly=_board(1, 20), opponent=_board(2, 22),
+        ), None, "win")
+    latest = db.conn.execute("SELECT max(id) FROM combats").fetchone()[0]
+    db.close()
+
+    class SlowSimulator:
+        async def ping(self):
+            return True
+
+        async def simulate(self, info):
+            raise RuntimeError("simulation timed out")
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(resim, "load_config", Config)
+    monkeypatch.setattr(resim.SimClient, "from_config", lambda *a, **kw: SlowSimulator())
+    asyncio.run(resim.resim(path, limit=1))
+    assert f"combat {latest}, turn 6: simulation failed" in capsys.readouterr().out

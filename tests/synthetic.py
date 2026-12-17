@@ -198,3 +198,48 @@ def quest_bg_game() -> LogBuilder:
     b.tag_change("GameEntity", "TURN", 2)
     b.tag_change("GameEntity", "BOARD_VISUAL_STATE", 2)
     return b
+
+
+def goldrinn_game() -> LogBuilder:
+    """Persistent Beast bonus at combat start, followed by a new trigger."""
+    game = recruit_phase_game()
+    game.entity(7, "BG_EX1_506", CARDTYPE="MINION", ZONE="PLAY", CONTROLLER=1,
+                ATK=2, HEALTH=3, ZONE_POSITION=1)
+    game.entity(8, "BG_CS2_065", CARDTYPE="MINION", ZONE="PLAY", CONTROLLER=2,
+                ATK=1, HEALTH=7, ZONE_POSITION=1)
+    game.entity(20, "BG34_Giant_362pe", CARDTYPE="ENCHANTMENT", CONTROLLER=1,
+                ATTACHED=2, ZONE="PLAY", TAG_SCRIPT_DATA_NUM_1=32, TAG_SCRIPT_DATA_NUM_2=28)
+    game.entity(21, "BG34_Giant_362pe", CARDTYPE="ENCHANTMENT", CONTROLLER=1,
+                ATTACHED=2, ZONE="SETASIDE", TAG_SCRIPT_DATA_NUM_1=88)
+    game.tag_change("GameEntity", "BOARD_VISUAL_STATE", 2)
+    game.tag_change(20, "TAG_SCRIPT_DATA_NUM_1", 38)
+    game.tag_change(20, "TAG_SCRIPT_DATA_NUM_2", 34)
+    game.tag_change("GameEntity", "BOARD_VISUAL_STATE", 1)
+    return game
+
+
+def amalgam_play(*, extra_end: bool, card_id: str = "BG37_Giant_911") -> LogBuilder:
+    """December 15: a shop choice attacks its target inside a PLAY block."""
+    game = recruit_phase_game()
+    game.entity(7, card_id, CARDTYPE="MINION", ZONE="PLAY", CONTROLLER=1,
+                ATK=4, HEALTH=4, ZONE_POSITION=1)
+    game.entity(8, "BG_CS2_065", CARDTYPE="MINION", ZONE="PLAY", CONTROLLER=2,
+                ATK=1, HEALTH=7, ZONE_POSITION=1)
+    source = f"[entityName=Amalgam id=7 zone=PLAY zonePos=1 cardId={card_id} player=1]"
+    game.add(f"BLOCK_START BlockType=PLAY Entity={source} EffectCardId= EffectIndex=0 Target=0 SubOption=-1")
+    game.add(f"BLOCK_START BlockType=POWER Entity={source} EffectCardId= EffectIndex=0 Target=0 SubOption=-1")
+    game.add("BLOCK_END")
+    # The reply and all of its follow-up triggers share one timestamp.
+    game._sec = 59
+    game.add(f"BLOCK_START BlockType=ATTACK Entity={source} EffectCardId= EffectIndex=1 Target=8 SubOption=-1")
+    game.add("BLOCK_END")
+    if extra_end:
+        game.add("BLOCK_END")
+    game.add("BLOCK_START BlockType=TRIGGER Entity=7 EffectCardId= EffectIndex=0 Target=0 SubOption=-1")
+    game.tag_change(7, "ATK", 9)
+    game.add("BLOCK_END")
+    game.tag_change(2, "NUM_OPTIONS_PLAYED_THIS_TURN", 2)
+    game.add("BLOCK_END")
+    game.tag_change("GameEntity", "TURN", 2)
+    game.tag_change("GameEntity", "BOARD_VISUAL_STATE", 2)
+    return game

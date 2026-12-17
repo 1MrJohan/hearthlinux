@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import tempfile
 import time
 import urllib.request
+from pathlib import Path
 
 from bgtracker.config import CACHE_DIR
 
@@ -20,13 +22,26 @@ _pool_spells: set[str] | None = None
 _trinkets: set[str] | None = None
 
 
+def _index(data: bytes) -> dict[str, dict]:
+    records = json.loads(data)
+    if not isinstance(records, list) or not records or not all(
+        isinstance(c, dict) and c.get("id") and c.get("name") for c in records
+    ):
+        raise ValueError("invalid HearthstoneJSON card list")
+    return {c["id"]: c for c in records}
+
+
 def load(refresh: bool = False) -> bool:
-    """Load the card DB (downloading/refreshing the cache as needed)."""
-    global _by_id
-    stale = True
+    """Keep the last usable card list if the CDN returns an error page."""
+    global _by_id, _pool_spells, _trinkets
+    index = None
     if CACHE_FILE.is_file():
-        stale = time.time() - CACHE_FILE.stat().st_mtime > CACHE_MAX_AGE
-    if refresh or stale or not CACHE_FILE.is_file():
+        try:
+            index = _index(CACHE_FILE.read_bytes())
+            refresh |= time.time() - CACHE_FILE.stat().st_mtime > CACHE_MAX_AGE
+        except (OSError, ValueError, TypeError) as exc:
+            log.warning("invalid card cache (%s)", exc)
+    if refresh or index is None:
         try:
             log.info("downloading card database…")
             req = urllib.request.Request(
@@ -34,14 +49,18 @@ def load(refresh: bool = False) -> bool:
             )
             with urllib.request.urlopen(req, timeout=30) as resp:
                 data = resp.read()
+            index = _index(data)
             CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-            CACHE_FILE.write_bytes(data)
+            # Readers in other tracker processes must see a complete version.
+            with tempfile.TemporaryDirectory(dir=CACHE_FILE.parent) as staging:
+                temp = Path(staging) / CACHE_FILE.name
+                temp.write_bytes(data)
+                temp.replace(CACHE_FILE)
         except Exception as exc:
-            log.warning("card DB download failed (%s); using cache if present", exc)
-    if not CACHE_FILE.is_file():
+            log.warning("card DB refresh failed (%s)", exc)
+    if index is None:
         return False
-    _by_id = {c["id"]: c for c in json.loads(CACHE_FILE.read_bytes())}
-    global _pool_spells, _trinkets
+    _by_id = index
     _pool_spells = None
     _trinkets = None
     return True

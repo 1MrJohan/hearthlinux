@@ -469,12 +469,34 @@ class LiveGameProcessor:
     _tracks: list[_GameTrack] = field(default_factory=list)
     _queue: deque = field(default_factory=deque)
 
+    _amalgam_burst: str | None = None
+
+    def _extra_amalgam_end(self, line: str) -> bool:
+        # Dec 15: some Timewarped Amalgam choices close PLAY immediately
+        # after ATTACK, then send another end after the shop triggers.
+        # A top-level options counter proves PLAY has already closed.
+        # Keep a legitimate nested end and leave unrelated orphans to hslog.
+        if self._amalgam_burst and not line.startswith(self._amalgam_burst):
+            self._amalgam_burst = None
+        if "GameState.DebugPrintPower() - BLOCK_START BlockType=ATTACK " in line:
+            if " cardId=BG37_Giant_911 " in line.partition(" EffectCardId=")[0]:
+                self._amalgam_burst = line.split(" GameState.", 1)[0] + " "
+        elif self._amalgam_burst and line.endswith("GameState.DebugPrintPower() - BLOCK_END"):
+            packets = self.parser.games[-1].packets if self.parser.games else ()
+            if (packets and isinstance(packets[-1], hspackets.TagChange)
+                    and packets[-1].tag == GameTag.NUM_OPTIONS_PLAYED_THIS_TURN):
+                self._amalgam_burst = None
+                return True
+        return False
+
     def feed(self, lines: list[str]) -> list[ev.Event]:
         shop_ready = 0
         for line in lines:
             # Non-log content (blank lines, truncation banners) has no
             # "D hh:mm:ss" prefix — skip it without ceremony.
             if not line or line[0] not in "DWE" or len(line) < 2 or line[1] != " ":
+                continue
+            if self._extra_amalgam_end(line):
                 continue
             if _ANIMATION_SHOP.search(line):
                 shop_ready += 1
@@ -499,6 +521,12 @@ class LiveGameProcessor:
         # fraction of a second, so nothing else can slip between them.
         out.extend(ev.ShopReady() for _ in range(shop_ready))
         return out
+
+    def finalize(self) -> list[ev.Event]:
+        """Flush a deferred result only at a known end of input, never a live poll."""
+        if self.current_exporter is not None:
+            self.current_exporter.finalize()
+        return self._drain()
 
     def _register_and_advance(self) -> None:
         for pt in self.parser.games[len(self._tracks):]:

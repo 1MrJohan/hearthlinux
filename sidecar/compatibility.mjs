@@ -77,3 +77,12 @@ export function checkBattleCompatibility(input, allCards, implementedCards) {
 export function cacheIsFresh(cacheStat, packageStat, now = Date.now(), maxAgeMs) {
     return now - cacheStat.mtimeMs < maxAgeMs && cacheStat.mtimeMs >= packageStat.mtimeMs;
 }
+
+// A CDN can serve an error document with HTTP 200. Validate it before
+// replacing the fallback cache shared by every simulation worker.
+export function validateCardData(text) {
+    const cards = JSON.parse(text);
+    if (!Array.isArray(cards) || !cards.length || !cards.every(card => card?.id && card.name)) {
+        throw new Error('invalid Firestone card list');
+    }
+}
