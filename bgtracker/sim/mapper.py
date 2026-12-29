@@ -11,7 +11,9 @@ from __future__ import annotations
 import re
 
 from bgtracker.data import cards
-from bgtracker.state.game import BoardSnapshot, Minion, PlayerBoard, Quest, Secret
+from bgtracker.state.game import (
+    BROODMOTHER, EMBRACE_YOUR_RAGE, BoardSnapshot, Minion, PlayerBoard, Quest, Secret,
+)
 
 
 _COMBAT_TRIGGER_TEXT = re.compile(
@@ -45,6 +47,7 @@ _COMBAT_QUEST_TEXT = re.compile(
 # The Old God's hidden hero secret: counts friendly Aberration deaths and
 # awakens the lobby's deity (C'Thun, Y'Shaarj) mid-combat.
 _DEITY_SECRET = "BG_OldGod"
+UNKNOWN_RAGE_SUMMON = "Embrace Your Rage summon unknown"
 
 
 def _combat_relevant(card_id: str | None) -> bool:
@@ -79,7 +82,7 @@ def _quest_advances_in_combat(quest: Quest) -> bool:
     return bool(_COMBAT_QUEST_TEXT.search(text))
 
 
-def _power(board: PlayerBoard, used: bool = False, **info: int) -> dict:
+def _power(board: PlayerBoard, used: bool = False, **info: int | str) -> dict:
     """The BgsHeroPower shape Firestone's own log converter produces."""
     return {
         "cardId": board.hero_power_id,
@@ -114,14 +117,37 @@ def _wax_warband(board: PlayerBoard) -> dict | None:
     return _power(board, used=True, info3=board.hero_power_nums[2])
 
 
-# Combat hero powers sent to the simulator, each with exactly the state its
-# implementation reads (verified per power against simulator 1.1.755). A
-# builder returning None means that state was not recorded. Every other power
-# is omitted, and blocks the forecast if its text acts in combat: a bare id
-# with info=0 once swung a 16% combat to 0%. Embrace Your Rage, Broodmother
-# and the Invocations stay out until a log shows their state — see
-# docs/superpowers/specs/2026-09-28-combat-hero-powers-design.md.
+def _broodmother(board: PlayerBoard) -> dict | None:
+    # Firestone initializes the Avenge threshold itself. NUM_1 already
+    # includes the initial 1/1, whereas NUM_3 only counts improvements.
+    if not board.hero_power_nums or board.hero_power_nums[0] < 1:
+        return None
+    return _power(board, info=board.hero_power_nums[0], scoreValue2=board.hero_power_avenge)
+
+
+def _invocation(board: PlayerBoard) -> dict | None:
+    if board.hero_power_activated is None:
+        return None
+    return _power(board, used=board.hero_power_activated)
+
+
+def _embrace_your_rage(board: PlayerBoard) -> dict | None:
+    if board.awaiting_rage or board.hero_power_activated is None:
+        return None
+    if not board.hero_power_summon:
+        return _power(board)
+    return _power(board, used=True, info=board.hero_power_summon)
+
+
+# Each builder supplies the state its implementation reads or blocks the
+# forecast. See the combat-hero-powers and combat-prediction-coverage specs.
 _MODELED_POWERS = {
+    BROODMOTHER: _broodmother,
+    EMBRACE_YOUR_RAGE: _embrace_your_rage,
+    "BG22_HERO_001p_t1": _invocation,        # Earth
+    "BG22_HERO_001p_t2": _invocation,        # Fire
+    "BG22_HERO_001p_t3": _invocation,        # Water
+    "BG22_HERO_001p_t4": _invocation,        # Lightning
     "TB_BaconShop_HP_086": _stateless,        # Swatting Insects
     "TB_BaconShop_HP_069": _stateless,        # Wingmen
     "TB_BaconShop_HP_061": _stateless,        # ALL Will Burn!
@@ -179,6 +205,8 @@ def _combat_card_ids(snapshot: BoardSnapshot) -> list[str]:
         # A sent power must be proven by the package too, whatever its text.
         if _hero_powers(board):
             result.add(board.hero_power_id)
+            if _combat_relevant(board.hero_power_summon):
+                result.add(board.hero_power_summon)
         # A secret is combat behavior by definition. Mark it even when its
         # wording falls outside the text heuristic so the exact Firestone
         # package/data pair has to prove it can model the entity.
@@ -202,6 +230,8 @@ def simulation_blocker(snapshot: BoardSnapshot) -> str | None:
     """Why this snapshot cannot produce an honest forecast, if anything."""
     if snapshot.friendly is None or snapshot.opponent is None:
         return "board incomplete"
+    if snapshot.friendly.awaiting_rage or snapshot.opponent.awaiting_rage:
+        return UNKNOWN_RAGE_SUMMON
     powers = tuple(
         power
         for power in (

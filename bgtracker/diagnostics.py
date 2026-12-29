@@ -37,9 +37,15 @@ class Status:
     last_event_at: float | None = None
     sidecar_up: bool | None = None
     sidecar_workers: int | None = None
+    simulator_version: str | None = None
     last_sim_ms: float | None = None
     last_sims_run: int | None = None
     last_sim_margin: float | None = None
+
+    problems: dict[str, int] = field(default_factory=dict)
+
+    def problem(self, reason: str) -> None:
+        self.problems[reason] = self.problems.get(reason, 0) + 1
 
     def note_lines(self, count: int) -> None:
         self.lines_read += count
@@ -89,6 +95,10 @@ class Status:
             ("Events seen", f"{self.events_seen:,}", None),
             ("Simulator", sidecar_text, sidecar_state),
             ("Last simulation", last_sim, None),
+            ("Simulator version", self.simulator_version or "Unknown", None),
+            ("Patch compatibility", "\n".join(
+                f"{count} × {reason}" for reason, count in self.problems.items()
+            ) or "No simulation issues observed", "bad" if self.problems else None),
         ]
 
 

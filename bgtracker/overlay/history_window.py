@@ -20,12 +20,13 @@ import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk, Pango  # noqa: E402
+from gi.repository import GObject, Gtk, Pango  # noqa: E402
 
 from bgtracker.data import cards  # noqa: E402
 from bgtracker.history import review  # noqa: E402
 from bgtracker.history.db import RATING_MAX, RATING_MIN, HistoryDB  # noqa: E402
 
+from .replay import ReplayWindow
 from . import theme  # noqa: E402
 
 log = logging.getLogger(__name__)
@@ -111,6 +112,7 @@ def _delta_label(delta: int | None) -> Gtk.Label:
 class HistoryWindow(Gtk.ApplicationWindow):
     """One per process; opening it again raises the one already up."""
 
+    __gsignals__ = {"rating-recorded": (GObject.SignalFlags.RUN_LAST, None, (int,))}
     _current: HistoryWindow | None = None
 
     @classmethod
@@ -138,6 +140,7 @@ class HistoryWindow(Gtk.ApplicationWindow):
         self._breaks: set[datetime] = set()
         self._range_days: int | None = 30
         self._bucket = "day"
+        self._limit = 40
         self._expanded: set[int] = set()
         self._hover: int | None = None
         # (left pad, x step, point count) of the last draw, for hover hit-testing
@@ -257,6 +260,9 @@ class HistoryWindow(Gtk.ApplicationWindow):
 
     def _games_section(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._stats = Gtk.Expander(label="All-time heroes and final compositions")
+        self._stats.connect("notify::expanded", self._show_stats)
+        box.append(self._stats)
         box.append(_title("Games"))
         self._games_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         box.append(self._games_box)
@@ -271,7 +277,7 @@ class HistoryWindow(Gtk.ApplicationWindow):
                 self._breaks = set(review.mmr_breaks(db))
                 periods = review.period_stats(db, self._bucket)
                 games = review.game_list(db)
-                details = {g.id: review.game_detail(db, g.id) for g in games}
+                self._games = games
             finally:
                 db.close()
         except Exception:
@@ -283,7 +289,24 @@ class HistoryWindow(Gtk.ApplicationWindow):
         self._hover = None
         self._chart.queue_draw()
         self._render_periods(periods)
-        self._render_games(games, details)
+        self._render_games()
+        self._show_stats()
+
+    def _show_stats(self, *_):
+        if not self._stats.get_expanded():
+            return
+        db = HistoryDB()
+        try:
+            rows = review.breakdown(db)
+        finally:
+            db.close()
+        grid = Gtk.Grid(row_spacing=4, column_spacing=24)
+        for i, name in enumerate(("Group", "Name", "Games", "Avg place", "Top 4")):
+            grid.attach(_cell(name, "settings-help"), i, 0, 1, 1)
+        for r, (kind, label, count, avg, rate) in enumerate(rows, 1):
+            for i, value in enumerate((kind, label, str(count), f"{avg:.2f}", f"{rate:.1f}%")):
+                grid.attach(_cell(value), i, r, 1, 1)
+        self._stats.set_child(grid)
 
     def _render_rating(self) -> None:
         if self._series:
@@ -313,6 +336,7 @@ class HistoryWindow(Gtk.ApplicationWindow):
             log.exception("could not record rating")
             self._rating_note.set_label("Could not write to the history database.")
             return
+        self.emit("rating-recorded", rating)
         self._rating_entry.set_text("")
         self._refresh()
 
@@ -545,11 +569,8 @@ class HistoryWindow(Gtk.ApplicationWindow):
             grid.attach(_cell(str(row.firsts)), 4, r, 1, 1)
             grid.attach(_delta_label(row.net_mmr), 5, r, 1, 1)
 
-    def _render_games(
-        self,
-        games: list[review.GameRow],
-        details: dict[int, list[review.CombatRow]],
-    ) -> None:
+    def _render_games(self) -> None:
+        games = self._games[:self._limit]
         box = self._games_box
         while (child := box.get_first_child()) is not None:
             box.remove(child)
@@ -561,16 +582,44 @@ class HistoryWindow(Gtk.ApplicationWindow):
         for game in games:
             expander = Gtk.Expander()
             expander.set_label_widget(self._game_header(game))
-            expander.set_child(self._combat_grid(details.get(game.id, ())))
             # The focus-in refresh rebuilds every row; without this it would
             # also slam shut whatever the user was reading.
-            expander.set_expanded(game.id in self._expanded)
             expander.connect("notify::expanded", self._on_expanded, game.id)
+            expander.set_expanded(game.id in self._expanded)
             box.append(expander)
+        if len(games) < len(self._games):
+            more = Gtk.Button(label="Show 40 more")
+            more.connect("clicked", self._more)
+            box.append(more)
+
+    def _more(self, *_):
+        self._limit += 40
+        self._render_games()
+
+    def _review(self, _, game_id):
+        db = HistoryDB()
+        try:
+            fights = review.replay(db, game_id)
+        finally:
+            db.close()
+        if fights:
+            ReplayWindow(self, fights).present()
 
     def _on_expanded(self, expander: Gtk.Expander, _param, game_id: int) -> None:
         if expander.get_expanded():
             self._expanded.add(game_id)
+            db = HistoryDB()
+            try:
+                fights = review.game_detail(db, game_id)
+            finally:
+                db.close()
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            if fights:
+                button = Gtk.Button(label="Review boards and try another order")
+                button.connect("clicked", self._review, game_id)
+                box.append(button)
+            box.append(self._combat_grid(fights))
+            expander.set_child(box)
         else:
             self._expanded.discard(game_id)
 
@@ -612,7 +661,10 @@ class HistoryWindow(Gtk.ApplicationWindow):
                 )
                 predicted.add_css_class("settings-help")
             else:
-                predicted = _cell("no odds", "settings-help", xalign=1.0)
+                predicted = _cell("No odds · " + combat.missing_odds(), "settings-help", xalign=1.0)
+                predicted.set_wrap(True)
+                predicted.set_max_width_chars(42)
+                predicted.set_justify(Gtk.Justification.RIGHT)
             grid.attach(predicted, 2, r, 1, 1)
             if combat.outcome is None:
                 result = _cell("?", "settings-help", xalign=1.0)
@@ -625,6 +677,8 @@ class HistoryWindow(Gtk.ApplicationWindow):
                 result = _cell(
                     shown.upper(), f"history-combat-{combat.outcome}", xalign=1.0
                 )
+            if combat.likelihood is not None:
+                result.set_label(combat.verdict())
             grid.attach(result, 3, r, 1, 1)
         return grid
 

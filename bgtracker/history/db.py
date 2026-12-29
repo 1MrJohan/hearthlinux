@@ -78,6 +78,9 @@ _ADDED_COMBAT_COLUMNS = (
     # fight that cost HP is a genuine loss and records one, but it still has to
     # leave calibration, and a flag is the only way to express both at once.
     ("opponent_is_ghost", "INTEGER"),
+    ("friendly_eliminated", "INTEGER"),
+    ("damage_cap", "INTEGER"),
+    ("prediction_reason", "TEXT"),
 )
 
 # Columns added to `ratings` for readings taken off the post-game screen. NULL
@@ -259,6 +262,8 @@ class HistoryDB:
         snapshot: BoardSnapshot,
         prediction: SimResult | None,
         outcome: str | None,
+        eliminated: frozenset[int] = frozenset(),
+        prediction_reason: str | None = None,
     ) -> None:
         # An upsert rather than INSERT OR REPLACE, because catch-up replays a
         # session from the top and re-records every combat in it. Once catch-up
@@ -270,9 +275,14 @@ class HistoryDB:
         self.conn.execute(
             "INSERT INTO combats (game_id, turn, opponent_hero, predicted_win,"
             " predicted_tie, predicted_loss, outcome, my_board, opp_board,"
-            " sims_run, sim_ms, predicted_lost_lethal, opponent_is_ghost)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)"
+            " sims_run, sim_ms, predicted_lost_lethal, opponent_is_ghost,"
+            " friendly_eliminated, damage_cap, prediction_reason)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
             " ON CONFLICT (game_id, turn) DO UPDATE SET"
+            # Keep the original reason (even legacy NULL) on catch-up. A
+            # later actual forecast supersedes any previous failure.
+            "  prediction_reason = CASE WHEN excluded.predicted_win IS NULL"
+            "    THEN prediction_reason ELSE NULL END,"
             "  predicted_win  = COALESCE(excluded.predicted_win,  predicted_win),"
             "  predicted_tie  = COALESCE(excluded.predicted_tie,  predicted_tie),"
             "  predicted_loss = COALESCE(excluded.predicted_loss, predicted_loss),"
@@ -284,6 +294,8 @@ class HistoryDB:
             "  opponent_hero  = COALESCE(excluded.opponent_hero,  opponent_hero),"
             "  my_board          = excluded.my_board,"
             "  opp_board         = excluded.opp_board,"
+            "  friendly_eliminated = COALESCE(excluded.friendly_eliminated, friendly_eliminated),"
+            "  damage_cap = excluded.damage_cap,"
             "  opponent_is_ghost = excluded.opponent_is_ghost",
             (
                 game_id,
@@ -301,6 +313,9 @@ class HistoryDB:
                 prediction.sim_ms if prediction else None,
                 prediction.lost_lethal_percent if prediction else None,
                 1 if is_ghost(snapshot.opponent) else 0,
+                1 if snapshot.friendly and snapshot.friendly.bg_player_id in eliminated else None,
+                snapshot.damage_cap,
+                prediction_reason if prediction is None else None,
             ),
         )
         self.conn.commit()

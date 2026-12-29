@@ -50,6 +50,7 @@ async def start_sim(cfg) -> tuple[SimClient, bool]:
     sim = SimClient.from_config(cfg)
     if await sim.ping():
         status.sidecar_up = True
+        status.simulator_version = getattr(sim, "sidecar_version", None)
         status.sidecar_workers = cfg.sim_workers or None
         return sim, True
     status.sidecar_up = False
@@ -276,6 +277,15 @@ def _handle_existing_instances(replace: bool) -> None:
         print(f"replaced {len(others)} running instance(s)")
 
 
+def _review_loop() -> None:
+    # Review can launch from either standalone window or the live overlay.
+    from gi.events import GLibEventLoopPolicy
+
+    policy = GLibEventLoopPolicy()
+    asyncio.set_event_loop_policy(policy)
+    policy.get_event_loop()
+
+
 def run_settings_window(settings: SettingsService) -> None:
     """`bgtracker settings` — the same window, standalone.
 
@@ -290,6 +300,8 @@ def run_settings_window(settings: SettingsService) -> None:
 
     from bgtracker.overlay import theme
     from bgtracker.overlay.settings_window import SettingsWindow
+
+    _review_loop()
 
     app = Gtk.Application(
         application_id="dev.bgtracker.settings",
@@ -316,6 +328,8 @@ def run_history_window() -> None:
 
     from bgtracker.overlay import theme
     from bgtracker.overlay.history_window import HistoryWindow
+
+    _review_loop()
 
     app = Gtk.Application(
         application_id="dev.bgtracker.history",

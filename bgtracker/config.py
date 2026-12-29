@@ -61,6 +61,10 @@ class Config:
     overlay_monitor: str | None = None
     # Layout mode: panels grow drag handles and save their position on drop.
     overlay_edit: bool = False
+    overlay_profile: str = "default"
+    scout_mode: str = "expanded"
+    session_mode: str = "compact"
+    position_advice: bool = False
     # The leaderboard hover column that drives the scout popout.
     hover_strips: bool = True
     # Offer to record your MMR on the overlay when a game ends.

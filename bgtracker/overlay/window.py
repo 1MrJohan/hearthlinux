@@ -22,6 +22,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gtk4LayerShell", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Gtk4LayerShell as LayerShell  # noqa: E402
 
+from bgtracker import strategy
 from bgtracker.config import Config, update_config_values  # noqa: E402
 from bgtracker.data import cards  # noqa: E402
 
@@ -142,7 +143,24 @@ class OverlayWindow(Gtk.Window):
         self._make_panel("rail", "Leaderboard", [self.rail], width=theme.RAIL_W,
                          frame_class="rail")
 
+        self._lines = {}
+        for name, label in (("guide", "Next opponent"), ("session", "Session")):
+            lines = []
+            for style in ("title", "line", "dim", "dim", "line"):
+                line = Gtk.Label(xalign=0)
+                line.add_css_class(style)
+                line.set_wrap(True)
+                line.set_max_width_chars(36)
+                line.set_visible(False)
+                lines.append(line)
+            self._lines[name] = lines
+            self._make_panel(name, label, lines, width=theme.HUD_W)
+
+        profile = cfg.overlay_profile
+        self._prefix = "pos_" if profile == "default" else f"pos_{profile}_"
         defaults = {
+            "guide": (self._mon_w - int(320 * scale), int(self._mon_h * 0.47)),
+            "session": (self._mon_w - int(320 * scale), int(self._mon_h * 0.82)),
             "hud": (self._mon_w - int(400 * scale), int(40)),
             "board": (self._mon_w // 2 - int(320 * scale), int(12 * scale)),
             "hover": (int(self._mon_w * 0.13), int(self._mon_h * 0.30)),
@@ -151,8 +169,8 @@ class OverlayWindow(Gtk.Window):
             "rail": (int(12 * scale), int(self._mon_h * 0.08)),
         }
         for name, (dx, dy) in defaults.items():
-            x = int(cfg.extra.get(f"pos_{name}_x", dx))
-            y = int(cfg.extra.get(f"pos_{name}_y", dy))
+            x = int(cfg.extra.get(f"{self._prefix}{name}_x", dx))
+            y = int(cfg.extra.get(f"{self._prefix}{name}_y", dy))
             self._pos[name] = [x, y]
             self.canvas.put(self._panels[name], x, y)
 
@@ -183,7 +201,7 @@ class OverlayWindow(Gtk.Window):
 
         # hud always shows; the rest only when they have something (or edit)
         self._set_content("hud", True)
-        for name in ("board", "hover", "buffs", "tribes", "rail"):
+        for name in ("guide", "session", "board", "hover", "buffs", "tribes", "rail"):
             self._set_content(name, False)
 
         if self.edit:
@@ -208,6 +226,7 @@ class OverlayWindow(Gtk.Window):
         for name in self._panels:
             self._clamp_panel(name)
         self._centre_lock_button()
+        self._place_guide()
         self._place_chrome()
         return self._apply_input_region()
 
@@ -341,9 +360,9 @@ class OverlayWindow(Gtk.Window):
         # Kept on the live Config too, not just on disk: "reset panel layout"
         # works out what to forget from `cfg.extra`, and would miss anything
         # dragged since the process started.
-        self.cfg.extra[f"pos_{name}_x"] = x
-        self.cfg.extra[f"pos_{name}_y"] = y
-        update_config_values({f"pos_{name}_x": x, f"pos_{name}_y": y})
+        self.cfg.extra[f"{self._prefix}{name}_x"] = x
+        self.cfg.extra[f"{self._prefix}{name}_y"] = y
+        update_config_values({f"{self._prefix}{name}_x": x, f"{self._prefix}{name}_y": y})
         self._place_chrome()
 
     def set_edit(self, edit: bool) -> None:
@@ -364,6 +383,7 @@ class OverlayWindow(Gtk.Window):
         elif not edit and self.lock_btn is not None:
             self.canvas.remove(self.lock_btn)
             self.lock_btn = None
+        self._place_guide()
         self._apply_input_region()
 
     def _on_lock(self, _btn):
@@ -445,10 +465,48 @@ class OverlayWindow(Gtk.Window):
         self._has_content[name] = has_content
         self._panels[name].set_visible(self.edit or has_content)
         self._clamp_panel(name)
+        if name in ("guide", "buffs", "hud", "session"):
+            self._place_guide()
         if name == "hud":
             self._place_chrome()
         if self.edit:
             self._apply_input_region()
+
+    def _place_guide(self) -> None:
+        """Keep the default scout forecast clear of existing right-hand panels.
+
+        A saved buffs panel can cover the new guide completely. Only adjust
+        an unplaced guide, in memory, and never move it during layout editing.
+        """
+        if self.edit or not self._has_content.get("guide"):
+            return
+        if any(f"{self._prefix}guide_{axis}" in self.cfg.extra for axis in ("x", "y")):
+            return
+        guide = self._panel_rect("guide")
+        if not guide:
+            return
+        x, y, width, height = guide
+        gap = theme.px(8, self.scale)
+        occupied = []
+        for name in ("hud", "buffs", "session"):
+            rect = self._panel_rect(name)
+            if rect:
+                left, top, w, h = rect
+                if left < x + width and x < left + w:
+                    occupied.append((top - gap, top + h + gap))
+
+        # The closest free slot is either here or flush with another panel.
+        candidates = [y]
+        for top, bottom in occupied:
+            candidates.extend((bottom, top - height))
+        for ny in sorted(candidates, key=lambda v: abs(v - y)):
+            if 0 <= ny <= self._mon_h - height and all(
+                ny + height <= top or ny >= bottom for top, bottom in occupied
+            ):
+                if ny != y:
+                    self._pos["guide"] = [x, ny]
+                    self.canvas.move(self._panels["guide"], x, ny)
+                break
 
     def _clamp_panel(self, name: str) -> None:
         """Nudge a panel back on-screen if its content has outgrown its position.
@@ -538,6 +596,29 @@ class OverlayWindow(Gtk.Window):
     def set_result(self, outcome: str | None, damage: int = 0) -> None:
         self.hud.set_result(outcome, damage)
 
+    def _show_lines(self, name: str, lines: tuple[str, ...]) -> None:
+        for i, label in enumerate(self._lines[name]):
+            text = lines[i] if i < len(lines) else ""
+            label.set_label(text)
+            label.set_visible(bool(text))
+        self._set_content(name, any(lines))
+
+    def set_guide(self, lines: tuple[str, ...]) -> None:
+        mode = self.cfg.scout_mode
+        if lines and mode == "compact":
+            title, forecast, detail, _, advice = lines
+            if forecast == "Waiting for odds":
+                forecast = detail.split("\n")[0]
+            lines = (title, forecast, advice)
+        self._show_lines("guide", () if mode == "off" else lines)
+
+    def set_session(self, session: tuple[str, ...], rating: str, recap: str) -> None:
+        mode = self.cfg.session_mode
+        lines = (*session, rating, recap)
+        if mode == "compact" and session:
+            lines = (session[0], " · ".join(filter(None, (session[1].split(" · ")[0], rating))), recap)
+        self._show_lines("session", () if mode == "off" else lines)
+
     def set_buffs(self, entries, shop=(), gold_next_turn=0, free_rerolls=0) -> None:
         """Board buffs, then the Elemental tavern buff, then turn economy.
 
@@ -603,6 +684,9 @@ class OverlayWindow(Gtk.Window):
         self._set_content("tribes", bool(self._tribe_icons))
 
     def set_board(self, title: str, subtitle: str = "", board=None) -> None:
+        if self.cfg.session_mode != "expanded":
+            self.clear_board()
+            return
         self.board.show_board(title, subtitle, board)
         self._set_content("board", True)
 
@@ -613,6 +697,8 @@ class OverlayWindow(Gtk.Window):
     def set_hover_board(self, title: str, subtitle: str = "", board=None,
                         hero_card_id: str | None = None, dead: bool = False,
                         forecast: str | None = None) -> None:
+        if board and self.cfg.scout_mode != "compact":
+            subtitle += f" · Tavern {board.tier}\n{strategy.summary(board)}"
         self.hover_board.show_board(title, subtitle, board, hero_card_id, dead)
         self.hover_board.set_odds(forecast)
         self._set_content("hover", True)

@@ -6,6 +6,19 @@
 
 # ---- Overlay ---------------------------------------------------------------
 
+# Independent panel positions for each display setup.
+# overlay_profile = "default"
+
+# Next opponent and estimated odds against their last observed board.
+# scout_mode = "expanded"
+
+# Results since tracker startup, including games in the loaded log.
+# session_mode = "compact"
+
+# Test friendly orders against the remembered opponent. Requires reserved
+# shop capacity. Applies on the next shop change.
+# position_advice = false
+
 # Size of every panel, font and gem. Auto matches the design mock's share of
 # the screen for your monitor height (1080p ~1.53, 1440p ~2.04, 4K capped at
 # 3.0).

@@ -326,6 +326,9 @@ def test_an_unavailable_shop_forecast_replaces_stale_odds():
     app.on_event(event, ODDS)
     app.on_event(event, None)
     assert win.last("set_hover_board")[5] == "Odds unavailable for this board"
+    reason = "Y’Shaarj’s summon is unknown until combat"
+    app.on_event(ev.ShopForecast(4, 6, 8, reason=reason), None)
+    assert win.last("set_hover_board")[5] == app.state.estimate == reason
 
 
 def test_a_friendly_board_change_keeps_the_odds_labelled_as_recalculating():
@@ -537,11 +540,24 @@ def test_simulating_leaves_the_recruit_phase_and_the_last_result_behind():
     assert win.last("set_odds") == (None, None, None)
 
 
+def test_waiting_for_a_summon_clears_previous_odds_until_the_reveal():
+    app, win = _app()
+    app.on_event(ev.CombatStart(SNAPSHOT), ODDS)
+    app.on_event(ev.CombatAwaitingSummon(SNAPSHOT), None)
+    assert win.last("set_phase")[0] == "Combat Forecast"
+    assert win.last("set_status") == ("Waiting for Y’Shaarj’s summon…",)
+    assert win.last("set_odds") == (None, None, None)
+    app.on_event(ev.CombatSimulating(SNAPSHOT), None)
+    assert win.last("set_status") == ("Simulating…",)
+    app.on_event(ev.CombatStart(SNAPSHOT), ODDS)
+    assert win.last("set_odds") == (63, 9, 28)
+
+
 def test_the_hud_names_why_a_fight_has_no_odds():
     app, win = _app()
     app.on_event(ev.CombatStart(snapshot=SNAPSHOT), None)
-    app.on_event(ev.OddsUnavailable(reason="Embrace Your Rage isn't simulated yet"), None)
-    assert win.last("set_status") == ("No odds · Embrace Your Rage isn't simulated yet",)
+    app.on_event(ev.OddsUnavailable(reason="Y’Shaarj’s summon wasn’t recorded"), None)
+    assert win.last("set_status") == ("No odds · Y’Shaarj’s summon wasn’t recorded",)
 
 
 def test_a_failed_run_keeps_its_partial_odds_as_provisional():
@@ -696,3 +712,47 @@ def test_a_notice_never_overwrites_a_game_in_progress():
     app.on_event(ev.GameStart(), None)
     app.on_event(ev.TrackerNotice(kind="sim", text="sim down"), None)
     assert win.last("set_status") == ("Waiting — choose your hero",)
+
+
+def test_guide_waits_for_shop_and_discards_stale_suggestions():
+    app, win = _app()
+    app.on_event(ev.CombatStart(SNAPSHOT), ODDS)
+    _prepare_opponent_hover(app)
+    app.on_event(ev.TurnChange(8), None)
+    app.on_event(ev.ShopForecast(4, 6, 8, 6.2), ODDS)
+    app.on_event(ev.PositionAdvice(4, 8, (1, 0), 7), None)
+    assert not app.state.guide
+    app.on_event(ev.ShopReady(), None)
+    guide, = win.last("set_guide")
+    assert "2 turns old" in guide[1] and "+6.2" in guide[3] and "2 1" in guide[4]
+    app.on_event(ev.ShopBoard(_board(), 8), None)
+    assert app.state.guide[-2:] == ("", "")
+    app.on_event(ev.NextOpponent(5), None)
+    assert "Not scouted" in app.state.guide[1]
+    app.on_event(ev.GameEnd(4), None)
+    assert not app.state.guide
+
+
+def test_session_carries_rating_but_drops_recap_at_game_start():
+    app, win = _app()
+    app.on_event(ev.GameEnd(1), None)
+    app.on_event(ev.SessionSummary((1, 7), 5000, "T9 · win", _board()), None)
+    app.on_event(ev.RatingRead(5020, 20), None)
+    session, rating, recap = win.last("set_session")
+    assert "4.0 avg" in session[0] and "50%" in session[1]
+    assert rating == "MMR 5020 (+20)" and "T9" in recap
+    assert app.state.board is not None
+    app.on_event(ev.GameStart(), None)
+    assert app.state.board is None
+    assert win.last("set_session") == (session, rating, "")
+    app._manual_rating(None, 5100)
+    assert win.last("set_session")[1] == "Latest MMR 5100"
+
+
+def test_observed_tiers_accumulate_for_the_same_player():
+    app, win = _app()
+    _prepare_opponent_hover(app)
+    app._on_hover_slot(0)
+    for tier in (2, 2, 4):
+        app.on_event(ev.Standings((ev.Standing(1, 4, "HERO", tier=tier),)), None)
+    assert "Tiers 2 → 4" in win.last("set_hover_board")[1]

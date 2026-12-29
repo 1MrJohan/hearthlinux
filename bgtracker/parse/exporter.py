@@ -14,10 +14,10 @@ from __future__ import annotations
 import logging
 import re
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from hearthstone.entities import Card, Game, Player
-from hearthstone.enums import CardType, GameTag, State, Zone
+from hearthstone.enums import BlockType, CardType, GameTag, State, Zone
 from hslog import LogParser
 from hslog import packets as hspackets
 from hslog.export import EntityTreeExporter
@@ -59,10 +59,17 @@ _HERO_STANDING_TAGS = _HERO_HP_TAGS | {GameTag.ZONE, GameTag.PLAYER_TECH_LEVEL}
 # to do per packet, so this narrows it to packets that could plausibly matter
 # and the projection then confirms whether anything really changed.
 _SHOP_BOARD_TAGS = frozenset({
+    GameTag.BACON_COMBAT_DAMAGE_CAP, GameTag.TURN, GameTag.KEYWORD_RESILIENT,
     GameTag.ZONE, GameTag.ZONE_POSITION, GameTag.ATK, GameTag.HEALTH,
     GameTag.DAMAGE, GameTag.ATTACHED, GameTag.TAUNT, GameTag.DIVINE_SHIELD,
     GameTag.POISONOUS, GameTag.VENOMOUS, GameTag.WINDFURY, GameTag.MEGA_WINDFURY,
     GameTag.REBORN, GameTag.STEALTH, GameTag.PREMIUM, GameTag.TECH_LEVEL,
+})
+
+# A power can change a forecast without changing a single minion.
+_SHOP_POWER_TAGS = frozenset({
+    GameTag.BACON_HERO_POWER_ACTIVATED, GameTag.EXHAUSTED, GameTag.SCORE_VALUE_2,
+    GameTag.TAG_SCRIPT_DATA_NUM_1, GameTag.TAG_SCRIPT_DATA_NUM_3,
 })
 
 # Tags that can make an existing entity a fresh tavern offer. The card id is
@@ -104,6 +111,7 @@ class BGExporter(EntityTreeExporter):
         self._friendly_id: int | None = None
         self._hero_emitted: str | None = None
         self._pending_combat = False
+        self._rage_start: BoardSnapshot | None = None
         self._ended = False
         self._end_emitted = False
         # Armed by a concede: the final place lands after the marker, so the
@@ -178,7 +186,45 @@ class BGExporter(EntityTreeExporter):
         snap = self.snapshot()
         if snap.opponent is not None:
             self._pending_combat = False
-            self._emit(ev.CombatStart(snapshot=snap))
+            # The summon is rolled after the transition. Freeze all other
+            # state now, before combat buffs, attacks or deaths can leak in.
+            if any(b and b.awaiting_rage for b in (snap.friendly, snap.opponent)):
+                self._rage_start = snap
+                self._emit(ev.CombatAwaitingSummon(snap))
+            else:
+                self._emit(ev.CombatStart(snap))
+
+    def _flush_rage(self) -> None:
+        if self._rage_start is not None:
+            self._emit(ev.CombatStart(self._rage_start))
+            self._rage_start = None
+
+    def _note_summon(self, entity) -> None:
+        snap = self._rage_start
+        if (snap is None or not isinstance(entity, Card) or not entity.card_id
+                or entity.type != CardType.MINION or tag(entity, GameTag.ZONE) != Zone.PLAY):
+            return
+        # Game 839 T3: the PLAY minion's CREATOR is the power entity
+        # (1271), while its hidden hand copy has neither a card ID nor stats.
+        creator = tag(entity, GameTag.CREATOR)
+        if not creator:
+            return
+        for side, board in (("friendly", snap.friendly), ("opponent", snap.opponent)):
+            if (board and board.awaiting_rage and board.hero_power_entity_id == creator
+                    and board.player_id == tag(entity, GameTag.CONTROLLER)
+                    and all(m.entity_id != entity.id for m in board.minions)):
+                enriched = replace(board, hero_power_summon=entity.card_id)
+                snap = replace(snap, **{side: enriched})
+                self._rage_start = snap
+                if not any(b and b.awaiting_rage for b in (snap.friendly, snap.opponent)):
+                    self._flush_rage()
+                return
+
+    def handle_block(self, packet):
+        # A later deathrattle cannot resolve a missing start-of-combat roll.
+        if packet.type == BlockType.ATTACK:
+            self._flush_rage()
+        return super().handle_block(packet)
 
     def maybe_emit_shop_board(self):
         """Friendly board during the shop, so odds can follow what you build.
@@ -195,9 +241,11 @@ class BGExporter(EntityTreeExporter):
         if fid is None:
             return
         board = project_player_board(self.game, fid)
-        if board is not None and board != self._shop_board:
-            self._shop_board = board
-            self._emit(ev.ShopBoard(board=board, turn=self._turn))
+        cap = tag(self.game, GameTag.BACON_COMBAT_DAMAGE_CAP, 0)
+        current = (board, cap, self._turn)
+        if board is not None and current != self._shop_board:
+            self._shop_board = current
+            self._emit(ev.ShopBoard(board=board, turn=self._turn, damage_cap=cap))
 
     def maybe_emit_buffs(self):
         fid = self.friendly_player_id()
@@ -261,11 +309,13 @@ class BGExporter(EntityTreeExporter):
 
     def handle_full_entity(self, packet):
         entity = super().handle_full_entity(packet)
+        self._note_summon(entity)
         self._note_offer(entity)
         return entity
 
     def handle_show_entity(self, packet):
         entity = super().handle_show_entity(packet)
+        self._note_summon(entity)
         self._note_offer(entity)
         return entity
 
@@ -273,6 +323,10 @@ class BGExporter(EntityTreeExporter):
     def handle_tag_change(self, packet):
         entity = super().handle_tag_change(packet)
         gametag, value = packet.tag, packet.value
+        if self._rage_start and gametag in (
+            GameTag.CREATOR, GameTag.ZONE, GameTag.CONTROLLER, GameTag.CARDTYPE,
+        ):
+            self._note_summon(entity)
         if gametag in _OFFER_TAGS:
             self._note_offer(entity)
 
@@ -294,6 +348,7 @@ class BGExporter(EntityTreeExporter):
                     self._shop_board = None   # next shop phase re-reports fresh
                     self.maybe_emit_combat()
                 elif value == SHOP:
+                    self._flush_rage()
                     self._pending_combat = False
                     self._shop_dirty = True
                     self._emit(ev.CombatEnd(
@@ -343,7 +398,10 @@ class BGExporter(EntityTreeExporter):
 
         # Deliberately outside the chain above: HEALTH already belongs to the
         # hero branch, and a minion buff must still flag the board as stale.
-        if self._board_state == SHOP and gametag in _SHOP_BOARD_TAGS:
+        if self._board_state == SHOP and (
+            gametag in _SHOP_BOARD_TAGS or
+            (gametag in _SHOP_POWER_TAGS and getattr(entity, "type", None) == CardType.HERO_POWER)
+        ):
             self._shop_dirty = True
         return entity
 
@@ -444,6 +502,7 @@ class BGExporter(EntityTreeExporter):
             self._emit_end(placement)
 
     def _emit_end(self, placement: int | None) -> None:
+        self._flush_rage()
         self._end_emitted = True
         eliminated = frozenset()
         if self._board_state == COMBAT and not self._conceded:
@@ -455,6 +514,7 @@ class BGExporter(EntityTreeExporter):
 
         A conceded game whose place never changed after the marker was already
         at its final place, so that one is flushed with it."""
+        self._flush_rage()
         if (self._ended or self._conceded) and not self._end_emitted:
             self._emit_end(self.friendly_placement() if self._conceded else None)
 

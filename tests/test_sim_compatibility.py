@@ -24,6 +24,7 @@ def _check(
     powers: list[str] | None = None,
     quests: list[str] | None = None,
     rewards: list[str] | None = None,
+    summon: str | None = None,
 ) -> dict:
     script = """
 import { checkBattleCompatibility } from './sidecar/compatibility.mjs';
@@ -44,6 +45,11 @@ const input = {
   opponentBoard: { player: {}, board: [] },
   trackerCombatCardIds: payload.combatIds,
 };
+if (payload.summon) {
+  input.playerBoard.player.heroPowers.push({
+    cardId: "TB_BaconShop_HP_103", used: true, info: payload.summon
+  });
+}
 console.log(JSON.stringify(checkBattleCompatibility(input, allCards, implemented)));
 """
     payload = json.dumps({
@@ -55,6 +61,7 @@ console.log(JSON.stringify(checkBattleCompatibility(input, allCards, implemented
         "powers": powers or [],
         "quests": quests or [],
         "rewards": rewards or [],
+        "summon": summon,
     })
     done = subprocess.run(
         ["node", "--input-type=module", "-e", script, payload],
@@ -240,3 +247,12 @@ assert.deepEqual(draw(), expected);
 assert.equal(scans, 3);
 """
     subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT, check=True)
+
+
+def test_rage_requires_metadata_even_for_a_plain_summon():
+    assert _check({}, [], [], summon="UNKNOWN_MINION") == {
+        "missingData": ["UNKNOWN_MINION"], "unsupported": [],
+    }
+    assert _check({"NEW": {"id": "NEW"}}, [], [], combat_ids=["NEW"], summon="NEW") == {
+        "missingData": [], "unsupported": ["NEW"],
+    }

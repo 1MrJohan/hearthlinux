@@ -519,3 +519,10 @@ def test_amalgam_extra_end_across_batches_preserves_next_combat(caplog):
 def test_unrelated_orphan_still_warns(caplog):
     feed_all(amalgam_play(extra_end=True, card_id="BG_EX1_506").lines)
     assert "Orphaned BLOCK_END" in caplog.text
+
+
+def test_shop_cap_reaches_forecast_inputs():
+    from .synthetic import shop_cap_change
+
+    _, events = feed_all(shop_cap_change().lines)
+    assert [e.damage_cap for e in events if isinstance(e, ev.ShopBoard)] == [10]

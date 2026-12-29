@@ -67,6 +67,7 @@ PIP_COLOURS = {
     "P": "#74c957",   # Poison
     "V": "#46b98a",   # Venomous
     "W": "#86c9ef",   # Windfury
+    "Rs": "#70d5ce",  # Resilient
     "R": "#d78cf0",   # Reborn
     "S": "#c2cad6",   # Stealth
     # Not a keyword: the magnetized-cards pip. Copper, so it reads as "mech"
@@ -99,6 +100,7 @@ BUFF_COLOURS = {
     "All minions": "#e0cfa4",
     "Multi-tribe": "#a9b4c0",
     "Beetle Army": "#b07a3f",
+    "Goldrinn": "#96d7ed",
     "Gold Next Turn": "#f4d47a",
     "Free Reroll": "#5fa3d0",
 }
@@ -115,6 +117,7 @@ BUFF_ICONS = {
     "Blood Gem": ("crop", "BG20_GEM"),
     "Spell Power": ("crop", "BG31_889"),
     "Beetle Army": ("crop", "BG28_603t"),
+    "Goldrinn": ("crop", "BGS_018"),
     "Undead": ("tribe", "undead"),
     "Elemental": ("tribe", "elemental"),
     "Gold Next Turn": ("tribe", "spell"),
@@ -668,6 +671,13 @@ _HISTORY_CSS = Template("""
 .history-place-first { color: $gold; }
 .history-place-top   { color: $win; }
 .history-place-bot   { color: $loss; }
+.review-tile {
+    padding: 8px;
+    border: 1px solid $rule;
+    border-radius: 10px;
+    background-color: rgba(127,95,55,.13);
+}
+.review-face { background-color: $rule; border-radius: 50%; }
 .history-cell { color: $ink; font-size: 13px; }
 .history-head {
     color: $dim;

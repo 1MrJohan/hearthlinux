@@ -143,3 +143,11 @@ def test_every_tile_is_an_icon_with_no_name(win):
              if not isinstance(row, Gtk.Separator) for tile in row}
     assert icons["Elemental"]._kind == "tribe" and icons["Elemental"]._card_id == "elemental"
     assert icons["Free Reroll"]._card_id == "TB_BaconShop_8p_Reroll_Button"
+
+
+def test_goldrinn_has_its_own_wolf_tile_and_updates_in_place(win):
+    win.set_buffs((("Goldrinn", 2, 2),))
+    assert rows(win) == ["Goldrinn +2/+2"]
+    win.set_buffs((("Goldrinn", 4, 4), ("Beetle Army", 12, 8)))
+    assert rows(win) == ["Goldrinn +4/+4, Beetle Army +12/+8"]
+    assert theme.BUFF_ICONS["Goldrinn"] == ("crop", "BGS_018")

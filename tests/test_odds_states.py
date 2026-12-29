@@ -67,6 +67,8 @@ def test_a_blocked_board_is_not_announced_as_simulating():
 
 def test_a_failed_run_names_the_failure():
     assert _reason(_run(RaisingSim(TimeoutError()))) == "simulator timed out"
+    timeout = RuntimeError("simulation timed out")
+    assert _reason(_run(RaisingSim(timeout))) == "simulator timed out"
     assert _reason(_run(RaisingSim(RuntimeError("sidecar died mid-request")))) == "simulator crashed"
 
 
