@@ -26,6 +26,13 @@ class TurnChange:
 
 
 @dataclass(frozen=True)
+class CombatAwaitingSummon:
+    """The starting boards are frozen, but Embrace Your Rage has yet to reveal its roll."""
+
+    snapshot: BoardSnapshot
+
+
+@dataclass(frozen=True)
 class CombatStart:
     snapshot: BoardSnapshot
 
@@ -125,6 +132,23 @@ class ShopBoard:
 
     board: PlayerBoard
     turn: int
+    damage_cap: int = 0
+
+
+@dataclass(frozen=True)
+class SessionSummary:
+    places: tuple[int, ...]
+    rating: int | None
+    highlight: str
+    board: PlayerBoard | None
+
+
+@dataclass(frozen=True)
+class PositionAdvice:
+    opponent_id: int
+    turn: int
+    order: tuple[int, ...]
+    gain: float
 
 
 @dataclass(frozen=True)
@@ -138,6 +162,8 @@ class ShopForecast:
     opponent_id: int
     seen_turn: int
     turn: int
+    win_delta: float | None = None
+    reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -213,7 +239,7 @@ class Buffs:
     """Friendly player's curated buffs and turn economy.
 
     entries: (label, atk, health) board-buff counters — Blood Gem, Spell
-             Power, Undead, Beetle Army — already baked into the board.
+             Power, Undead, Beetle Army, Goldrinn — already baked into the board.
     shop:    (label, atk, health) tavern shop buffs — every tribe the reader
              recognizes, unfiltered. The panel draws only the Elemental row
              out of this; see overlay/window.py::set_buffs.
@@ -231,6 +257,7 @@ Event = (
     GameStart
     | HeroPicked
     | TurnChange
+    | CombatAwaitingSummon
     | CombatStart
     | CombatForecast
     | CombatSimulating
@@ -240,6 +267,8 @@ Event = (
     | CombatResult
     | ShopReady
     | ShopBoard
+    | SessionSummary
+    | PositionAdvice
     | ShopForecast
     | NextOpponent
     | Standings

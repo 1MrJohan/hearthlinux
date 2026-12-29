@@ -15,6 +15,8 @@ from hearthstone.enums import CardType, GameTag, Zone
 from bgtracker.data import cards
 
 _ATTACHED = GameTag.ATTACHED
+EMBRACE_YOUR_RAGE = "TB_BaconShop_HP_103"
+BROODMOTHER = "BG22_HERO_305p"
 
 
 def tag(entity, gametag, default=0):
@@ -120,9 +122,7 @@ class Minion:
     mega_windfury: bool = False
     reborn: bool = False
     stealth: bool = False
-    # Half damage, rounded up, when attacked (patch 37.2). Deliberately not in
-    # `flags`: the overlay's pip colours are handoff tokens and there is none
-    # for it. See 2026-12-07-resilient-keyword-design.md.
+    # Half damage when attacked. The overlay adds Rs separately to preserve flags.
     resilient: bool = False
     golden: bool = False
     tier: int = 1
@@ -210,6 +210,15 @@ class PlayerBoard:
     # tribe/aura bonuses applied to minions summoned during combat; keys match
     # the simulator's BgsPlayerGlobalInfo (BloodGemAttackBonus, …)
     global_info: dict = field(default_factory=dict)
+    hero_power_avenge: int = 0
+    # Embrace Your Rage reveals the roll after the board is frozen.
+    hero_power_summon: str | None = None
+
+    @property
+    def awaiting_rage(self) -> bool:
+        return (self.hero_power_id == EMBRACE_YOUR_RAGE
+                and (self.hero_power_activated is True or self.hero_power_used)
+                and not self.hero_power_summon)
 
 
 @dataclass(frozen=True)
@@ -341,6 +350,7 @@ def read_shop_buffs(game: Game, player_id: int) -> tuple[tuple[str, int, int], .
 _PLAYED_SCRIPT_BUFFS = {
     "BG25_011pe": "Undead",
     "BG31_808pe": "Beetle Army",
+    "BG34_Giant_362pe": "Goldrinn",
 }
 
 
@@ -622,4 +632,8 @@ def project_player_board(game: Game, player_id: int) -> PlayerBoard | None:
         ),
         hero_power_nums=tuple(tag(hero_power, t) for t in _SCRIPT_NUMS) if hero_power else None,
         global_info={**_global_info(player), **board_buffs},
+        hero_power_avenge=(
+            tag(hero_power, GameTag.SCORE_VALUE_2)
+            if hero_power and hero_power.card_id == BROODMOTHER else 0
+        ),
     )

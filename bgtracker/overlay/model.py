@@ -58,6 +58,14 @@ class OverlayState:
     board: BoardView | None = None
     next_opponent_id: int | None = None
     next_forecast: str | None = None
+    guide: tuple[str, ...] = ()
+    estimate: str = ""
+    advice: str = ""
+    delta: str = ""
+    session: tuple[str, ...] = ()
+    rating: str = ""
+    recap: str = ""
+    priorities: tuple[str, ...] = ()
     hover_board: BoardView | None = None
     standings: tuple = ()
     buffs: tuple[tuple, tuple, int, int] = ((), (), 0, 0)
@@ -127,8 +135,14 @@ def render(window, state: OverlayState, previous: OverlayState | None = None) ->
         )
     if changed("standings"):
         window.set_standings(state.standings)
-    if changed("buffs"):
-        window.set_buffs(*state.buffs)
+    if changed("guide"):
+        window.set_guide(state.guide)
+    if changed("session") or changed("rating") or changed("recap"):
+        window.set_session(state.session, state.rating, state.recap)
+    if changed("buffs") or changed("priorities"):
+        entries, *rest = state.buffs
+        priority = {name: i for i, name in enumerate(state.priorities)}
+        window.set_buffs(tuple(sorted(entries, key=lambda e: priority.get(e[0], 100))), *rest)
     if changed("tribes"):
         window.set_tribes(state.tribes)
     # After standings: the rail resolves the marker against the rows it has.

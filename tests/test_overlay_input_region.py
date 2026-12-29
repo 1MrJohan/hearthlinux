@@ -12,6 +12,8 @@ the window is built with `__new__` and its fields set directly.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 gi = pytest.importorskip("gi")
@@ -119,6 +121,32 @@ def test_panels_are_padded_but_the_gear_is_not():
     panel = win._input_rects()[0]
     assert panel[2] > 300, "panels get a margin of error for grabbing"
     assert (1278, 74, 22, 22) in win._input_rects()
+
+
+@pytest.mark.parametrize("placed,editing", [(False, False), (True, False), (False, True)])
+def test_default_guide_stays_visible_beside_saved_buffs(placed, editing):
+    win = _window(edit=editing)
+    win._prefix = "pos_stream_"
+    saved = {"pos_stream_guide_y": 676} if placed else {}
+    win.cfg = SimpleNamespace(extra=saved.copy())
+    win.scale = 1.4
+    win._mon_h = 1440
+    win._panels.update(guide=FakeWidget(430, 200), buffs=FakeWidget(316, 332),
+                       session=FakeWidget(420, 150))
+    win._pos.update(guide=[2112, 676], buffs=[2232, 498], session=[2112, 1180])
+    win._has_content = {"guide": True}
+    moved = []
+    win.canvas = SimpleNamespace(move=lambda panel, x, y: moved.append((x, y)))
+    win._place_guide()
+    if placed or editing:
+        assert not moved
+    else:
+        [(x, y)] = moved
+        assert x == 2112 and 830 < y < 1180 - 200
+        assert win._pos["guide"] == [x, y]
+        win._place_guide()
+        assert len(moved) == 1
+    assert win.cfg.extra == saved
 
 
 def test_window_constructs_for_real():

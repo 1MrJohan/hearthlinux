@@ -166,6 +166,8 @@ class MinionTile(Gtk.Box):
             (f for f in minion.flags if f in theme.PIP_COLOURS),
             pip_classes(minion.flags),
         ))
+        if minion.resilient:
+            labelled.append(("Rs", "pip-rs"))
         magnet = magnet_pip(minion)
         if magnet:
             labelled.append((magnet, "pip-m"))

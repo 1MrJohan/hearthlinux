@@ -263,3 +263,53 @@ def final_combat(victim: int | None = 4, *, concede: bool = False) -> LogBuilder
     b.tag_change("GameEntity", "STATE", "COMPLETE")
     b.tag_change(4, "PLAYER_LEADERBOARD_PLACE", 1 if victim == 5 else 3)
     return b
+
+
+def shop_cap_change() -> LogBuilder:
+    b = recruit_phase_game()
+    b.tag_change("GameEntity", "TURN", 1)
+    b.tag_change("GameEntity", "BACON_COMBAT_DAMAGE_CAP", 10)
+    b.tag_change("GameEntity", "TURN", 2)
+    return b
+
+
+def rage_game(*, friendly: bool = False, used: bool = True, reveal: bool = True,
+              attack: bool = False, final: bool = False, mirror: bool = False) -> LogBuilder:
+    """Game 839 T3. The hero power summons in PLAY after combat starts."""
+    b = recruit_phase_game()
+    pid = 1 if friendly else 2
+    b.entity(7, "BG_EX1_506", CARDTYPE="MINION", ZONE="PLAY", CONTROLLER=1,
+             ATK=2, HEALTH=3, ZONE_POSITION=1)
+    b.entity(8, "BG_CS2_065", CARDTYPE="MINION", ZONE="PLAY", CONTROLLER=2,
+             ATK=1, HEALTH=7, ZONE_POSITION=1)
+    b.entity(1271, "TB_BaconShop_HP_103", CARDTYPE="HERO_POWER", ZONE="PLAY",
+             CONTROLLER=pid, BACON_HERO_POWER_ACTIVATED=int(used), EXHAUSTED=int(used))
+    if mirror:
+        b.entity(1272, "TB_BaconShop_HP_103", CARDTYPE="HERO_POWER", ZONE="PLAY",
+                 CONTROLLER=3 - pid, BACON_HERO_POWER_ACTIVATED=1)
+    b.tag_change("GameEntity", "TURN", 6)
+    b.tag_change("GameEntity", "BOARD_VISUAL_STATE", 2)
+    b.tag_change(1271, "BACON_HERO_POWER_ACTIVATED", 0)
+    b.tag_change(7, "ATK", 95)
+    b.entity(1382, "BG_EX1_506", CARDTYPE="MINION", ZONE="PLAY",
+             CONTROLLER=3 - pid, CREATOR=1271)
+    b.entity(1383, "BG_EX1_506", CARDTYPE="MINION", ZONE="HAND",
+             CONTROLLER=pid, CREATOR=1271)
+    b.entity(1384, "BG_EX1_506", CARDTYPE="MINION", ZONE="PLAY",
+             CONTROLLER=pid, CREATOR=77)
+    if attack:
+        b.add("BLOCK_START BlockType=ATTACK Entity=7 EffectCardId= EffectIndex=1 Target=8 SubOption=-1")
+        b.add("BLOCK_END")
+    if reveal:
+        b.add("BLOCK_START BlockType=TRIGGER Entity=1271 EffectCardId= EffectIndex=0 Target=0 SubOption=-1")
+        b.entity(1386, "BG36_100", CONTROLLER=pid, CARDTYPE="MINION", ZONE="PLAY",
+                 ATK=1, HEALTH=3, ZONE_POSITION=2, CREATOR=1271)
+        b.add("BLOCK_END")
+    if mirror:
+        b.entity(1387, "BG_CS2_065", CONTROLLER=3 - pid, CARDTYPE="MINION", ZONE="PLAY")
+        b.tag_change(1387, "CREATOR", 1272)
+    if not final:
+        b.tag_change("GameEntity", "BOARD_VISUAL_STATE", 1)
+    b.tag_change(4, "PLAYER_LEADERBOARD_PLACE", 3)
+    b.tag_change("GameEntity", "STATE", "COMPLETE")
+    return b

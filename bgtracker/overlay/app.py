@@ -17,6 +17,7 @@ gi.require_version("Gtk", "4.0")
 from gi.events import GLibEventLoopPolicy  # noqa: E402
 from gi.repository import Gtk  # noqa: E402
 
+from bgtracker import strategy
 from bgtracker.data import cards  # noqa: E402
 from bgtracker.parse import events as ev  # noqa: E402
 from bgtracker.sim.client import SimResult  # noqa: E402
@@ -99,6 +100,7 @@ class OverlayApp:
             application_id="dev.bgtracker.overlay",
             flags=Gio.ApplicationFlags.NON_UNIQUE,
         )
+        self.app.connect("window-added", self._watch_history)
         # The one Config for the process arrives with the service; --demo and
         # the tests construct an OverlayApp on their own, so fall back to a
         # private one rather than requiring a caller to build it.
@@ -127,6 +129,7 @@ class OverlayApp:
         # watching that fight. Keep the real turn independently from the one
         # captioning the phase currently visible on screen.
         self._current_turn: int | None = None
+        self._tiers: dict[int, list[int]] = {}
 
     def _on_hover_slot(self, slot: int | None) -> None:
         st = self.state
@@ -178,6 +181,9 @@ class OverlayApp:
         else:
             detail = "not scouted yet"
         status = f"next opponent · {detail}" if is_next else detail
+        tiers = self._tiers.get(entry.player_id, [])
+        if len(tiers) > 1:
+            status += " · Tiers " + " → ".join(map(str, tiers))
         st.hover_board = BoardView(
             f"#{entry.place} {cards.name(entry.hero_card_id)}",
             status,
@@ -263,6 +269,10 @@ class OverlayApp:
         # would be the one setting in the window that waits for the next game.
         if "mmr_prompt" in keys and not self.settings.cfg.mmr_prompt:
             self._hide_mmr_prompt()
+        if "position_advice" in keys and not self.settings.cfg.position_advice:
+            self.state.advice = ""
+            self.state.guide = self._guide()
+            self._queue_flush()
         if "overlay_edit" in keys and self.window is not None:
             self.window.set_edit(self.settings.cfg.overlay_edit)
             # Layout mode changes the hover column from click-through boxes to
@@ -281,6 +291,17 @@ class OverlayApp:
         # Presentation now belongs to HoverStrips itself.
         if self.window is not None:
             self.window.set_hud_hovered(hovered)
+
+    def _watch_history(self, app, window) -> None:
+        from .history_window import HistoryWindow
+
+        if isinstance(window, HistoryWindow):
+            window.connect("rating-recorded", self._manual_rating)
+
+    def _manual_rating(self, window, rating: int) -> None:
+        self.state.rating = f"Latest MMR {rating}"
+        self._hide_mmr_prompt()
+        self._queue_flush()
 
     def open_settings(self) -> None:
         from .settings_window import SettingsWindow
@@ -348,13 +369,38 @@ class OverlayApp:
         # fight, so it would still say Tavern 3 after a mid-phase level up.
         return _standing_meta(self._you) if self._you else self._shop_meta
 
+    def _guide(self) -> tuple[str, ...]:
+        st = self.state
+        pid = st.next_opponent_id
+        if pid is None or self._in_combat or st.phase[0] != "Recruit Phase":
+            return ()
+        entry = next((p for p in st.standings if p.player_id == pid), None)
+        seen = self.pipeline.memory.last_seen(pid) if self.pipeline else None
+        hero = entry.hero_card_id if entry else seen.board.hero_card_id if seen else None
+        name = cards.name(hero) if hero else f"Player {pid}"
+        tier = entry.tier if entry else None
+        title = f"Next · {name}" + (f" · Tavern {tier}" if tier else "")
+        detail = ""
+        if seen:
+            detail = f"Seen T{seen.turn} · Tavern {seen.board.tier}\n{strategy.summary(seen.board)}"
+        forecast = st.estimate or ("Waiting for odds" if seen else "Not scouted yet")
+        return title, forecast, detail, st.delta, st.advice
+
     # Pipeline listener -------------------------------------------------
     def on_event(self, event: ev.Event, prediction: SimResult | None) -> None:
         # State updates must happen even before the window exists — events
         # streamed during startup replay would otherwise be lost.
         st = self.state
+        if isinstance(event, ev.ShopForecast) and st.next_opponent_id not in (None, event.opponent_id):
+            return
+        if isinstance(event, (ev.GameStart, ev.GameEnd, ev.CombatStart, ev.CombatSimulating,
+                              ev.NextOpponent, ev.ShopBoard, ev.TurnChange, ev.ShopForecast,
+                              ev.CombatAwaitingSummon)):
+            st.estimate = st.delta = st.advice = ""
         match event:
             case ev.GameStart():
+                self._tiers.clear()
+                st.recap = ""
                 self._next_odds = None
                 self._hide_mmr_prompt()
                 self._in_combat = False
@@ -377,7 +423,7 @@ class OverlayApp:
                     if st.phase[0] == "Hero Select":
                         st.phase = ("Recruit Phase", self._recruit_meta())
                         st.status = ""
-            case ev.CombatSimulating(snapshot=s):
+            case ev.CombatAwaitingSummon(snapshot=s) | ev.CombatSimulating(snapshot=s):
                 # Combat began and a run is under way. Enter the combat view
                 # now: until the first partial, the HUD would otherwise keep
                 # the recruit title and the previous fight's result.
@@ -386,7 +432,8 @@ class OverlayApp:
                 self._partial_turn = None
                 self._enter_combat(st, s)
                 self._clear_forecast(st)
-                st.status = "Simulating…"
+                st.status = ("Waiting for Y’Shaarj’s summon…"
+                             if isinstance(event, ev.CombatAwaitingSummon) else "Simulating…")
                 self._refresh_hover_board()
             case ev.CombatForecast(snapshot=s) if prediction is not None:
                 # A run still tightening. Same widgets, same treatment — the
@@ -400,6 +447,7 @@ class OverlayApp:
             case ev.CombatStart(snapshot=s):
                 self._in_combat = True
                 self._current_turn = s.turn
+                self._next_odds = None
                 self._enter_combat(st, s)
                 if prediction is not None:
                     self._set_forecast(st, prediction)
@@ -428,6 +476,10 @@ class OverlayApp:
                 st.tribes = tribes
             case ev.Standings(places=places):
                 st.standings = places
+                for player in places:
+                    tiers = self._tiers.setdefault(player.player_id, [])
+                    if player.tier and (not tiers or tiers[-1] != player.tier):
+                        tiers.append(player.tier)
                 self._you = next((p for p in places if p.you), self._you)
                 # Only outside combat: mid-fight, your row takes the damage
                 # while the battle is still animating, and would spoil it.
@@ -468,13 +520,19 @@ class OverlayApp:
                 st.next_forecast = None
                 self._next_odds = None
                 self._refresh_hover_board()
-            case ev.ShopBoard():
+            case ev.ShopBoard(board=board):
+                labels = {"QUILBOAR": ("Blood Gem",), "BEAST": ("Goldrinn", "Beetle Army")}
+                st.priorities = tuple(
+                    label for tribe, _ in strategy.tribes(board).most_common()
+                    for label in labels.get(tribe, (cards.tribe_name(tribe),))
+                )
                 # The number belongs to the exact friendly board submitted to
                 # the simulator, so it must not caption the new board as if it
                 # were its own. It used to be hidden until the re-run landed,
                 # which blanked it on every buy, sell and reposition — while
                 # the board was being arranged against it. Keep it, labelled.
                 if self._next_odds:
+                    st.estimate = "Updating estimate…"
                     st.next_forecast = f"{self._next_odds}  ·  recalculating…"
                     self._refresh_hover_board()
             case ev.ShopForecast(opponent_id=pid, seen_turn=seen_turn, turn=turn) \
@@ -490,6 +548,12 @@ class OverlayApp:
                         "current" if age <= 0
                         else f"{age} turn{'s' if age > 1 else ''} old"
                     )
+                    if event.win_delta is not None:
+                        st.delta = f"Win {event.win_delta:+.1f} pp vs first shop board"
+                    risk = prediction.lost_lethal_percent
+                    lethal = f" · ☠ {risk:.0f}%" if risk >= 1 else ""
+                    st.estimate = (f"~{prediction.won_percent:.0f}% W · {prediction.tied_percent:.0f}% T"
+                                   f" · {prediction.lost_percent:.0f}% L{lethal} · {staleness}")
                     self._next_odds = _odds_line(prediction)
                     st.next_forecast = f"{self._next_odds}  ·  {staleness}"
                     self._refresh_hover_board()
@@ -499,9 +563,29 @@ class OverlayApp:
                 if pid == st.next_opponent_id:
                     # A failed recompute must not leave the old number standing.
                     self._next_odds = None
-                    st.next_forecast = "Odds unavailable for this board"
+                    st.estimate = st.next_forecast = event.reason or "Odds unavailable for this board"
                     self._refresh_hover_board()
+            case ev.PositionAdvice(opponent_id=pid, turn=t) if (
+                pid == st.next_opponent_id and t == self._current_turn
+            ):
+                order = " ".join(str(i + 1) for i in event.order)
+                st.advice = f"Try {order} · +{event.gain:.1f} pp win"
+            case ev.SessionSummary(places=places, rating=rating):
+                st.session = ()
+                st.board = None
+                if places:
+                    avg = sum(places) / len(places)
+                    top = sum(p <= 4 for p in places) / len(places)
+                    noun = "game" if len(places) == 1 else "games"
+                    st.session = (f"Session · {len(places)} {noun} · {avg:.1f} avg",
+                                  f"Top 4 {top:.0%} · " + "  ".join(map(str, places[-8:])))
+                st.rating = f"Latest MMR {rating}" if rating is not None else ""
+                st.recap = event.highlight
+                if event.board:
+                    st.board = BoardView("Last combat · starting board",
+                                         strategy.summary(event.board), event.board)
             case ev.GameEnd(placement=p):
+                st.recap = ""
                 self._next_odds = None
                 self._in_combat = False
                 self._current_turn = None
@@ -511,6 +595,7 @@ class OverlayApp:
                 st.status = f"Finished #{p}" if p else "Game over"
             case ev.RatingRead(rating=rating, delta=delta):
                 st.status = f"MMR {rating}" + (f" ({delta:+d})" if delta is not None else "")
+                st.rating = st.status
                 self._hide_mmr_prompt()
             case ev.RatingMissed():
                 # Asked only once the screen read has given up, so the nudge
@@ -518,6 +603,7 @@ class OverlayApp:
                 # follows a GameEnd, with or without a placement — a finished
                 # game is worth a rating either way.
                 self._show_mmr_prompt()
+        st.guide = self._guide()
         self._queue_flush()
 
     @staticmethod
@@ -540,6 +626,7 @@ class OverlayApp:
         st.next_opponent_id = None
         st.next_forecast = None
         st.standings = ()
+        st.priorities = ()
         st.buffs = ((), (), 0, 0)
         st.tribes = ()
         st.hover_board = None
@@ -552,6 +639,8 @@ class OverlayApp:
         # (outcome, damage) — back-to-back ties — would leave the second's
         # result caption hidden and never re-shown.
         st.result = (None, 0)
+        st.next_opponent_id = None
+        st.next_forecast = None
         st.phase = ("Combat Forecast", _combat_meta(snapshot))
         st.status = ""
         st.turn = snapshot.turn

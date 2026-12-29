@@ -46,7 +46,7 @@ DEMONS = [
     ("OG_122", 9, 7, {"windfury": True}, True),      # Mukla — golden
 ]
 MECHS = [
-    ("EX1_556", 2, 3, {}, False),                    # Harvest Golem
+    ("EX1_556", 2, 3, {"resilient": True}, False),                    # Harvest Golem
     # Replicating Menace with two distinct cards magnetized on — renders the
     # "M2" pip. The stats already include the +6/+6 they brought.
     ("BOT_312", 8, 12, {"taunt": True, "enchantments": (
@@ -117,6 +117,7 @@ async def run(overlay, interval: float = 4.0) -> None:
             ("Spell Power", 1, 1),
             ("Undead", 4, 0),
             ("Beetle Army", 12, 8),
+            ("Goldrinn", 4, 4),
         ),
         # A Nomi board, big enough to show the two-digit layout the real thing
         # reaches by turn 9. "All minions" is here on purpose — it proves the
@@ -157,22 +158,27 @@ async def run(overlay, interval: float = 4.0) -> None:
         # Banked, not shown — the reveal is ShopReady's job. Having both in the
         # script is what makes the demo prove that ordering rather than assume it.
         (ev.CombatResult(turn=7, outcome="win", damage=14), None, interval),
+        (ev.TurnChange(turn=8), None, 0.0),
         (ev.ShopReady(), None, interval),
         # Live shop odds against the next opponent's last-seen board, two turns
         # stale — the state the staleness label exists for.
-        (ev.ShopForecast(opponent_id=4, seen_turn=6, turn=8), shop_odds, interval),
+        (ev.ShopForecast(opponent_id=4, seen_turn=6, turn=8, win_delta=6.3), shop_odds, 0.0),
+        (ev.PositionAdvice(4, 8, (1, 0, 2, 3), 7.1), None, interval),
         # A board change invalidates those numbers immediately. If Firestone
         # cannot model the replacement board yet, the explicit empty result
         # becomes an unavailable label instead of resurrecting stale odds.
         (ev.ShopBoard(board=you, turn=8), None, 0.0),
-        (ev.ShopForecast(opponent_id=4, seen_turn=6, turn=8), None, interval),
+        (ev.ShopForecast(opponent_id=4, seen_turn=6, turn=8,
+                         reason="Y’Shaarj’s summon is unknown until combat"), None, interval),
         # A fight the simulator cannot model says why, instead of a generic
         # "unavailable" — the reason the log already had.
+        (ev.CombatAwaitingSummon(snapshot=combat), None, interval),
         (ev.CombatStart(snapshot=combat), None, 0.0),
-        (ev.OddsUnavailable(reason="Embrace Your Rage isn't simulated yet"), None, interval),
+        (ev.OddsUnavailable(reason="Y’Shaarj’s summon wasn’t recorded"), None, interval),
         # Game over, read off the end screen: the rating lands in the status
         # line and nothing asks for it.
         (ev.GameEnd(placement=3), None, 0.0),
+        (ev.SessionSummary((4, 1, 3), 6099, "T7 · win · 37% predicted", you), None, 0.0),
         (ev.RatingRead(rating=6143, delta=44), None, interval),
         # The read failing is what raises the "Record MMR" nudge under the HUD
         # — the one overlay state a real game only produces once every 20

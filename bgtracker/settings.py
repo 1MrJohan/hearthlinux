@@ -110,6 +110,27 @@ class Setting:
 SETTINGS: tuple[Setting, ...] = (
     # -- overlay --------------------------------------------------------
     Setting(
+        "overlay_profile", "overlay", "choice", "default", "Layout profile",
+        "Independent panel positions for each display setup.",
+        channel=OVERLAY_REBUILD, choices=("default", "laptop", "desktop", "wide"),
+    ),
+    Setting(
+        "scout_mode", "overlay", "choice", "expanded", "Recruitment preview",
+        "Next opponent and estimated odds against their last observed board.",
+        channel=OVERLAY_REBUILD, choices=("off", "compact", "expanded"),
+    ),
+    Setting(
+        "session_mode", "overlay", "choice", "compact", "Session and recap",
+        "Results since tracker startup, including games in the loaded log.",
+        channel=OVERLAY_REBUILD, choices=("off", "compact", "expanded"),
+    ),
+    Setting(
+        "position_advice", "overlay", "bool", False, "Try alternate positions",
+        "Test friendly orders against the remembered opponent. Requires reserved "
+        "shop capacity. Applies on the next shop change.",
+        channel=OVERLAY,
+    ),
+    Setting(
         "overlay_scale", "overlay", "float", None,
         "Overlay scale",
         "Size of every panel, font and gem. Auto matches the design mock's "
@@ -490,9 +511,16 @@ class SettingsService:
     def reset_section(self, section: str) -> bool:
         return self.reset([s.key for s in by_section(section)])
 
-    def reset_panel_positions(self) -> bool:
-        """Forget every dragged panel position, so the defaults are derived again."""
-        keys = [k for k in list(self.cfg.extra) if k.startswith("pos_")]
+    def reset_panel_positions(self, all_profiles: bool = False) -> bool:
+        """Only forget positions for the active profile unless resetting everything."""
+        profile = self.cfg.overlay_profile
+        keys = [k for k in self.cfg.extra if k.startswith("pos_")]
+        if not all_profiles:
+            prefixes = tuple(f"pos_{p}_" for p in BY_KEY["overlay_profile"].choices if p != "default")
+            if profile == "default":
+                keys = [k for k in keys if not k.startswith(prefixes)]
+            else:
+                keys = [k for k in keys if k.startswith(f"pos_{profile}_")]
         if not keys:
             return False
         remove_config_keys(keys, self.path)
@@ -503,7 +531,7 @@ class SettingsService:
 
     def reset_all(self) -> bool:
         """Everything back to defaults, including panel positions."""
-        positions = self.reset_panel_positions()
+        positions = self.reset_panel_positions(all_profiles=True)
         return self.reset(list(BY_KEY)) or positions
 
     # -- dispatch --------------------------------------------------------

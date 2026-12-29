@@ -5,7 +5,7 @@ See docs/superpowers/specs/2026-07-30-buffs-panel-curation-design.md for the
 log evidence behind every reader in this module.
 """
 
-from .synthetic import buffs_from, recruit_phase_game
+from .synthetic import buffs_from, goldrinn_game, recruit_phase_game
 
 
 def test_blood_gem_and_spell_power_are_read_from_the_player():
@@ -146,3 +146,10 @@ def test_board_buff_outside_play_is_not_sent():
     b.entity(20, "BG25_011pe", CARDTYPE="ENCHANTMENT", ZONE="REMOVEDFROMGAME",
              CONTROLLER=1, ATTACHED=2, TAG_SCRIPT_DATA_NUM_1=7)
     assert "UndeadAttackBonus" not in _projected(b).global_info
+
+
+def test_goldrinn_uses_the_updated_friendly_total_only():
+    b = goldrinn_game()
+    b.entity(22, "BG34_Giant_362pe", CARDTYPE="ENCHANTMENT", CONTROLLER=2,
+             ATTACHED=3, ZONE="PLAY", TAG_SCRIPT_DATA_NUM_1=80, TAG_SCRIPT_DATA_NUM_2=80)
+    assert buffs_from(b).entries == (("Goldrinn", 38, 34),)

@@ -144,6 +144,7 @@ def test_a_failed_forecast_publishes_an_empty_update_to_clear_stale_odds():
     [(event, prediction)] = asyncio.run(run())
     assert event.turn == 8
     assert prediction is None
+    assert event.reason == "simulator error"
 
 
 def test_a_mapper_blocked_forecast_also_clears_stale_odds(monkeypatch):
@@ -272,3 +273,54 @@ def test_the_combat_forecast_runs_in_the_foreground_lane():
         return sim.lanes
 
     assert asyncio.run(run()) == [False]
+
+
+def test_opening_survives_a_burst_and_shop_lethal_respects_cap(monkeypatch):
+    from bgtracker.config import Config
+
+    async def run():
+        pipe, sim, seen = _pipeline()
+        pipe.cfg = Config()
+        original = sim.simulate
+
+        async def simulate(*args, **kwargs):
+            result = await original(*args, **kwargs)
+            result.lost_lethal_percent = 40
+            result.won_percent = 55 if len(sim.calls) == 1 else 45
+            return result
+
+        monkeypatch.setattr(sim, "simulate", simulate)
+        await pipe.handle([ev.TurnChange(8), ev.NextOpponent(4),
+                           ev.ShopBoard(_board(1), 8, 5), ev.ShopBoard(_board(1, 2), 8, 5)])
+        await pipe._shop_task
+        [(event, odds)] = seen
+        assert event.win_delta == 10
+        assert odds.lost_lethal_percent == 0
+        assert sim.lanes == [True, True]
+
+    asyncio.run(run())
+
+
+def test_combat_cancels_position_search(monkeypatch):
+    from bgtracker.config import Config
+    from bgtracker import strategy
+
+    async def run():
+        pipe, sim, _ = _pipeline()
+        pipe.cfg = Config(position_advice=True)
+        entered = asyncio.Event()
+
+        async def suggest(*args):
+            entered.set()
+            await asyncio.Future()
+
+        monkeypatch.setattr(strategy, "suggest", suggest)
+        await pipe.handle([ev.TurnChange(8), ev.NextOpponent(4), ev.ShopBoard(_board(1, 3), 8)])
+        task = pipe._shop_task
+        await asyncio.wait_for(entered.wait(), 2)
+        await pipe.handle([ev.CombatStart(BoardSnapshot(8, _board(1), _board(4)))])
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled()
+        assert sim.lanes == [True, False]
+
+    asyncio.run(run())

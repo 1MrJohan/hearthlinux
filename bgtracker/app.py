@@ -10,10 +10,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import replace
 
+from bgtracker import strategy
 from bgtracker.data import cards
 from bgtracker.diagnostics import status
 from bgtracker.headless import print_event, render_board_line
+from bgtracker.history import review
 from bgtracker.history.db import HistoryDB
 from bgtracker.parse import events as ev
 from bgtracker.screen.rating import RatingReader
@@ -23,7 +26,7 @@ from bgtracker.sim.client import (
     SimulatorUnavailable,
     UnsupportedCombatCardsError,
 )
-from bgtracker.sim.mapper import simulation_blocker, to_battle_info
+from bgtracker.sim.mapper import UNKNOWN_RAGE_SUMMON, simulation_blocker, to_battle_info
 from bgtracker.state.game import BoardSnapshot, PlayerBoard, is_ghost
 from bgtracker.state.opponents import OpponentMemory
 
@@ -60,8 +63,13 @@ class Pipeline:
         self.listeners: list[Callable[[ev.Event, SimResult | None], None]] = []
         self._game_id: int | None = None
         self._turn = 0
-        self._pending: tuple[BoardSnapshot, SimResult | None] | None = None
+        self._pending: tuple[BoardSnapshot, SimResult | None, str | None] | None = None
+        self._opening_historical = False
         self._next_opponent: int | None = None
+        self._places: dict[int, int] = {}
+        self._cap = 0
+        self._opening: PlayerBoard | None = None
+        self._baseline: dict[tuple[int, int, int], float] = {}
         self._shop_board: PlayerBoard | None = None
         self._shop_task: asyncio.Task | None = None
         self._rating_task: asyncio.Task | None = None
@@ -95,8 +103,13 @@ class Pipeline:
             # Events the pipeline derives rather than parses, fanned out after
             # the one that produced them.
             derived: ev.Event | None = None
+            recap = None
             match event:
                 case ev.GameStart(log_id=log_id):
+                    self._opening = None
+                    self._baseline.clear()
+                    self._opening_historical = False
+                    self._turn = 0
                     # A game in the log proves logging works.
                     self.notice("log", None)
                     self.memory.reset()
@@ -109,18 +122,33 @@ class Pipeline:
                     if self.db:
                         self._game_id = self.db.start_game(log_id)
                 case ev.TurnChange(turn=t):
+                    if t != self._turn:
+                        self._cancel_shop_forecast()
+                        self._opening = None
+                        self._baseline.clear()
                     self._turn = t
                 case ev.HeroPicked(card_id=cid):
                     if self.db and self._game_id:
                         self.db.set_hero(self._game_id, cid)
+                case ev.CombatAwaitingSummon():
+                    self._cancel_shop_forecast()
+                    self._shop_board = None
+                    self._opening_historical = historical
                 case ev.CombatStart(snapshot=snap):
                     # The real fight supersedes any guess about it, and must
                     # never queue behind one.
                     self._cancel_shop_forecast()
                     self._shop_board = None
+                    self._opening = None
+                    self._next_opponent = None
                     self.memory.record(snap.turn, snap.opponent)
-                    prediction, reason = await self._simulate(snap, historical)
-                    self._pending = (snap, prediction)
+                    # A reveal may arrive on the live side of the startup
+                    # high-water mark for an already historical combat.
+                    catchup = historical or self._opening_historical
+                    self._opening_historical = False
+                    prediction, reason = await self._simulate(snap, catchup)
+                    recorded_reason = "combat already logged at startup" if catchup else reason
+                    self._pending = (snap, prediction, recorded_reason or None)
                     if prediction is None:
                         derived = ev.OddsUnavailable(reason=reason)
                 case ev.CombatEnd(snapshot=end_snap, eliminated=eliminated):
@@ -133,6 +161,9 @@ class Pipeline:
                     if not historical:
                         self._schedule_shop_forecast()
                 case ev.ShopBoard(board=board):
+                    self._cap = event.damage_cap
+                    if self._opening is None and not historical:
+                        self._opening = board
                     self._shop_board = board
                     if not historical:
                         self._schedule_shop_forecast()
@@ -144,12 +175,21 @@ class Pipeline:
                     game_id = self._game_id
                     if self.db and self._game_id:
                         self.db.end_game(self._game_id, place, final_turn=self._turn)
+                        if place:
+                            self._places[game_id] = place
+                        if self.listeners:
+                            highlight, board = review.recap(self.db, game_id)
+                            recap = ev.SessionSummary(tuple(self._places.values()),
+                                                      self.db.last_rating(), highlight, board)
                         self._game_id = None
                     missed = self._start_rating_read(game_id, historical)
                     if missed is not None:
                         derived = ev.RatingMissed(reason=missed)
             for listener in self.listeners:
                 listener(event, prediction)
+            if recap is not None:
+                for listener in self.listeners:
+                    listener(recap, None)
             if derived is not None:
                 print_event(derived)
                 for listener in self.listeners:
@@ -170,6 +210,9 @@ class Pipeline:
         if self.db is None:
             return None
         saved = self.db.reset(backup)
+        self._places.clear()
+        for listener in self.listeners:
+            listener(ev.SessionSummary((), None, "", None), None)
         # The game currently being recorded no longer has a row to attach to.
         self._game_id = None
         return saved
@@ -198,8 +241,13 @@ class Pipeline:
             seen = self.memory.last_seen(self._next_opponent)
             if seen is None or self._shop_board is None:
                 return   # never scouted them: nothing honest to forecast against
+            # A last-seen Y'Shaarj roll is specific to that fight. Never
+            # forecast another combat using a previously revealed summon.
+            opponent = seen.board
+            if opponent.hero_power_summon:
+                opponent = replace(opponent, hero_power_summon=None)
             snapshot = BoardSnapshot(turn=self._turn, friendly=self._shop_board,
-                                     opponent=seen.board)
+                                     opponent=opponent, damage_cap=self._cap)
             event = ev.ShopForecast(
                 opponent_id=self._next_opponent, seen_turn=seen.turn, turn=self._turn
             )
@@ -209,6 +257,28 @@ class Pipeline:
                     info, sims=SHOP_SIM_COUNT, background=True
                 )
                 _apply_damage_cap(result, snapshot)
+                key = (event.opponent_id, seen.turn, self._cap)
+                if self._opening == self._shop_board:
+                    self._baseline.setdefault(key, result.won_percent)
+                if (self.cfg and self.cfg.scout_mode == "expanded"
+                        and self._opening and key not in self._baseline):
+                    try:
+                        opening = await strategy.estimate(
+                            self.sim, replace(snapshot, friendly=self._opening), SHOP_SIM_COUNT
+                        )
+                        self._baseline[key] = opening.won_percent
+                    except Exception as exc:
+                        status.problem("Opening · " + failure_detail(exc))
+                if key in self._baseline:
+                    event = replace(event, win_delta=result.won_percent - self._baseline[key])
+            else:
+                blocker = simulation_blocker(snapshot)
+                if blocker == UNKNOWN_RAGE_SUMMON:
+                    event = replace(event, reason="Y’Shaarj’s summon is unknown until combat")
+                else:
+                    status.problem(blocker or "Unsupported shop board")
+                    if blocker:
+                        event = replace(event, reason=describe_blocker(blocker))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -216,10 +286,26 @@ class Pipeline:
             # the tailer or the combat path. Still publish the empty result:
             # the board may have changed from supported to unsupported, and
             # leaving the previous number visible would attach stale odds to it.
+            status.problem("Shop · " + failure_detail(exc))
+            if event is not None:
+                event = replace(event, reason=describe_failure(exc))
             log.debug("shop forecast failed: %r", exc)
         if event is not None:
             for listener in self.listeners:
                 listener(event, result)
+
+        if (event and result and self.cfg and self.cfg.position_advice
+                and self.cfg.sim_shop_workers and self.cfg.sim_workers != 1
+                and self.cfg.scout_mode != "off"):
+            try:
+                suggestion = await strategy.suggest(self.sim, snapshot)
+            except Exception as exc:
+                status.problem("Positioning · " + failure_detail(exc))
+                return
+            if suggestion and self.cfg.position_advice and self.cfg.scout_mode != "off":
+                advice = ev.PositionAdvice(event.opponent_id, event.turn, *suggestion)
+                for listener in self.listeners:
+                    listener(advice, None)
 
     def _start_rating_read(self, game_id: int | None, historical: bool) -> str | None:
         """Start reading the post-game screen; the reason it can't, otherwise."""
@@ -287,6 +373,7 @@ class Pipeline:
         if info is None:
             blocker = simulation_blocker(snapshot) or "unsupported combat state"
             print(f"  odds: n/a ({blocker})")
+            status.problem(blocker)
             return None, describe_blocker(blocker)
         # Before the await: the run can take seconds, and until something says
         # combat began the HUD would still show the recruit phase.
@@ -304,6 +391,7 @@ class Pipeline:
             status.sidecar_up = True
             self.notice("sim", None)
             _apply_damage_cap(result, snapshot)
+            status.simulator_version = getattr(self.sim, "sidecar_version", None)
             status.note_sim(result)
             cap_note = f", cap {snapshot.damage_cap}" if snapshot.damage_cap else ""
             margin = result.margin
@@ -321,6 +409,7 @@ class Pipeline:
             )
             return result, ""
         except Exception as exc:
+            status.problem("Combat · " + failure_detail(exc))
             log.warning("simulation failed: %r", exc)
             print("  odds: unavailable")
             if isinstance(exc, SimulatorUnavailable):
@@ -334,7 +423,7 @@ class Pipeline:
         # forecast without inventing an end snapshot, damage or a tie.
         if self._pending is None:
             return
-        start, prediction = self._pending
+        start, prediction, reason = self._pending
         self._pending = None
         if not self.db or not self._game_id:
             return
@@ -344,18 +433,20 @@ class Pipeline:
         elif (start.opponent and not is_ghost(start.opponent)
               and start.opponent.bg_player_id in eliminated):
             outcome = "win"
-        self.db.record_combat(self._game_id, start, prediction, outcome)
+        self.db.record_combat(self._game_id, start, prediction, outcome, eliminated,
+                              prediction_reason=reason)
 
     def _finish_combat(
         self, end_snap: BoardSnapshot, eliminated: frozenset[int] = frozenset()
     ) -> ev.CombatResult | None:
         if self._pending is None:
             return None
-        start_snap, prediction = self._pending
+        start_snap, prediction, reason = self._pending
         self._pending = None
         outcome = _classify_outcome(start_snap, end_snap, eliminated)
         if self.db and self._game_id:
-            self.db.record_combat(self._game_id, start_snap, prediction, outcome)
+            self.db.record_combat(self._game_id, start_snap, prediction, outcome, eliminated,
+                                  prediction_reason=reason)
         return ev.CombatResult(
             turn=start_snap.turn,
             outcome=outcome,
@@ -375,10 +466,17 @@ def describe_blocker(blocker: str) -> str:
         if blocker.startswith(prefix):
             return render(blocker[len(prefix):])
     return {
+        UNKNOWN_RAGE_SUMMON: "Y’Shaarj’s summon wasn’t recorded",
         "combat secret identity hidden": "a secret is hidden",
         "deity secret incomplete": "Old God secret incomplete",
         "board incomplete": "a board isn't fully visible",
     }.get(blocker, blocker)
+
+
+def failure_detail(exc: Exception) -> str:
+    if isinstance(exc, UnsupportedCombatCardsError):
+        return "Unsupported · " + ", ".join(f"{cards.name(c)} ({c})" for c in exc.card_ids)
+    return describe_failure(exc)
 
 
 def describe_failure(exc: Exception) -> str:
@@ -389,7 +487,7 @@ def describe_failure(exc: Exception) -> str:
         names = [cards.name(c) for c in exc.card_ids]
         shown = ", ".join(names[:2]) + ("…" if len(names) > 2 else "")
         return f"simulator can't model {shown}" if names else "simulator can't model this board"
-    if isinstance(exc, TimeoutError):
+    if isinstance(exc, TimeoutError) or "simulation timed out" in str(exc):
         return "simulator timed out"
     if "died" in str(exc):
         return "simulator crashed"

@@ -133,8 +133,12 @@ Hearthstone (Wine/Proton) → Power.log → tailer → hslog exporter → typed 
   combat secrets, plus the lobby-wide tribe buffs (`globalInfo`). A secret
   whose identity is not exposed suppresses the forecast rather than being
   silently omitted. The mapper forwards observed quest progress, rewards
-  and six supported combat hero powers. It leaves out the lobby tribe list
-  and anomalies. If a visible hero power or card has
+  and twelve combat hero powers, including Onyxia’s Broodmother and all four
+  Bru’kan Invocations. When Y’Shaarj uses Embrace Your Rage, the tracker
+  waits for the log to reveal the summoned minion. Odds use the original
+  boards and that roll. An unknown summon leaves odds unavailable, and a
+  later shop estimate never reuses the roll. The simulator input omits the
+  lobby tribe list and anomalies. If a visible hero power or card has
   a current-combat effect the pinned package cannot represent, odds are shown
   as unavailable instead of as a confidently wrong number. Next-opponent odds
   are also cleared as soon as your board changes and replaced with an explicit
@@ -150,14 +154,33 @@ Hearthstone (Wine/Proton) → Power.log → tailer → hslog exporter → typed 
 
 The overlay uses the "Dark Oak" skin (see `design_handoff_overlay_redesign/`):
 a HUD with turn medallion and win/tie/loss bar, tavern buffs, and a leaderboard
-rail of hero portraits with live HP and tavern tier. Its rows open a scout
-popout on hover; the upcoming opponent's popout also carries live recruit-phase
-odds against their last-seen board and stays hidden until that opponent is
-hovered. Reviewing a board is the scout popout's job — an enemy-board panel
-exists but is dormant, because during a fight it only duplicated what the game
-was already showing. Panels are individually draggable —
-turn on **Layout mode** in settings (or hit the ⚙ above the HUD), arrange them,
-then hit **Lock layout**.
+rail of hero portraits with live HP and tavern tier.
+
+- **Recruitment preview** shows the next opponent without a hover. The ~ odds
+  are win, tie and loss estimates against the last observed board. The skull
+  shows your elimination risk from 1% up, accounting for the observed damage cap.
+  Expanded mode compares win rate with the first friendly board observed this
+  shop, in percentage points (pp). No prior sighting means no estimate.
+  The preview explains missing odds when the simulator can’t model a board.
+  Until you position it yourself, the panel looks for a free vertical slot
+  clear of the HUD, Tavern Buffs and session summary.
+- **Hover a portrait** for the remembered board, observed tier changes, combined
+  stats and keyword counts. Rs denotes Resilient. Relevant board buffs move
+  to the front based on your minions' tribes. The wolf icon tracks Goldrinn's
+  Blessing using the permanent Beast attack and health bonus from the log.
+  Beetle Army keeps its own counter.
+- **Try alternate positions** is opt-in. With reserved shop workers it checks
+  up to eight orders, including a different lead and reversal. It retests the
+  best and original orders separately and shows a suggestion only with at
+  least 1,500 trials each and a gain of 5 pp or more. Read the numbers as
+  original slots from left to right. The tracker never moves a minion.
+- **Session and recap** counts placed games in the loaded log and subsequent
+  games in this tracker run, deduplicated by game. Expanded mode adds the last
+  eight placements and shows your last combat's starting board after the game.
+- **Layout profile** keeps positions separately for default, laptop, desktop
+  and wide. Pick a profile, turn on **Layout mode**, drag the panels and press
+  **Lock layout**. Resetting layout affects the selected profile. Scout and
+  session panels each support off, compact and expanded modes.
 
 ### Settings
 
@@ -171,10 +194,12 @@ bgtracker settings
 
 Everything applies immediately, including overlay scale, monitor, and simulator
 worker count; nothing needs a restart. The window also carries the **Debug**
-page — log level, a rotating log file, live tracker status, the same checks
+page with log level, a rotating log file, live tracker status, the same checks
 `bgtracker doctor` runs, and a one-click diagnostics bundle — and a **Reset**
 page for panel layout, hover calibration, all settings, and (with a typed
-confirmation and an offered backup) the match history.
+confirmation and an offered backup) the match history. Debug includes the simulator
+version and counts of observed compatibility problems in this process, including
+missing card behavior, incomplete boards and simulator errors.
 
 `config.example.toml` documents every option and is generated from the schema in
 `bgtracker/settings.py`, so it cannot drift from what the tracker accepts.
@@ -187,12 +212,27 @@ is clamped rather than refusing to start.
 bgtracker history
 ```
 
-An MMR trend chart, per-day/week/month results, and a drill-down into each
-game's combats with what was predicted against what happened. Ratings are
-manual snapshots (`bgtracker mmr <value>`), so every derived number says only
-what the readings support: a period's net is the difference between the last
-readings either side of it, and a single game gets a delta only when it is the
-only game between two consecutive readings.
+Expand a match and choose **Review boards and try another order**. Step through
+the recorded combat starts, use the arrows to reorder friendly slots and press
+**Compare orders**. One isolated worker simulates both orders with the current
+simulator. Results are temporary. Previous and Next navigate recorded fights,
+so missing turns remain gaps. Historical caps can be unknown in older rows.
+
+When a fight has no odds, the match and board review show the recorded reason.
+For older fights with no saved reason, they identify visible powers as context.
+Replaying a match leaves the original odds and failure reasons intact.
+
+The review marks outcomes with less than 10% predicted probability as rare.
+An unexpected elimination requires an observed friendly elimination and a
+recorded lethal estimate below 10%. Ghost fights are excluded from these
+labels. The all-time table groups placed games by hero and final-turn board.
+Composition is the unique leading tribe with at least three minions. Dual types
+count toward both tribes and all-type minions are ignored. Missing final boards
+are shown separately.
+
+The chart and period tables use recorded MMR readings. A per-game change
+requires a screen result with its own delta or a single game isolated between
+two readings. Manual snapshots can be entered here or with `bgtracker mmr <value>`.
 
 Panel sizes derive from the monitor by default, so the HUD covers the same
 share of screen as the design mock (1080p ~1.53, 1440p ~2.04, 4K capped at

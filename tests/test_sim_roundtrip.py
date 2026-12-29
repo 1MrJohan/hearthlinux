@@ -8,7 +8,7 @@ import pytest
 from bgtracker.sim.client import SimClient, UnsupportedCombatCardsError
 from bgtracker.sim.mapper import to_battle_info
 
-from .test_mapper import snapshot_from_synthetic
+from .test_mapper import _with_power, snapshot_from_synthetic
 
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
@@ -174,6 +174,45 @@ def test_worker_honors_firestone_duration_before_watchdog():
             result = await sim.simulate(info)
             assert 0 < result.sims_run < 40000
             assert result.lost_percent == 100
+        finally:
+            await sim.close()
+
+    asyncio.run(run())
+
+
+def test_combat_powers_change_outcomes_in_the_installed_simulator():
+    async def run():
+        sim = SimClient(workers=1, shop_workers=0, sims=100)
+        snap = snapshot_from_synthetic()
+        try:
+            # A 2/3 loses to the 1/7 taunt. Fire doubles its attack.
+            # Earth leaves a 1/1, Water absorbs a hit, Lightning deals 1.
+            for token, result in enumerate(("tied", "won", "tied", "tied"), 1):
+                active = _with_power(snap, "friendly", f"BG22_HERO_001p_t{token}",
+                                     hero_power_activated=True)
+                odds = await sim.simulate(to_battle_info(active))
+                assert getattr(odds, result + "_percent") == 100
+
+            for used in (False, True):
+                rage = _with_power(snap, "friendly", "TB_BaconShop_HP_103",
+                                   hero_power_activated=used,
+                                   hero_power_summon="BG36_100" if used else None)
+                odds = await sim.simulate(to_battle_info(rage))
+                assert (odds.won_percent if used else odds.lost_percent) == 100
+
+            # Four 1/1 deaths should summon a Whelp. Its size determines
+            # whether the six remaining enemy health can be overcome.
+            for size in (1, 12):
+                onyxia = _with_power(snap, "friendly", "BG22_HERO_305p",
+                                     hero_power_nums=(size, 0, size-1, 0, 0, 0))
+                info = to_battle_info(onyxia)
+                first = info["playerBoard"]["board"][0]
+                info["playerBoard"]["board"] = [
+                    dict(first, attack=1, health=1, entityId=100+i) for i in range(4)
+                ]
+                info["opponentBoard"]["board"][0].update(attack=1, health=10)
+                odds = await sim.simulate(info)
+                assert (odds.won_percent if size == 12 else odds.lost_percent) == 100
         finally:
             await sim.close()
 

@@ -548,14 +548,21 @@ tends to reintroduce a fixed bug.
 - **Hero powers are sent only from an allow-list, each with its own state.** The sim
   reads per-power `used`/`info…info6`; a bare id with `info = 0` was seen swinging a 16%
   combat to 0%. `_MODELED_POWERS` in `sim/mapper.py` builds the exact `BgsHeroPower` for
-  six powers (Swatting Insects, Wingmen, ALL Will Burn!, Fragrant Phylactery, Rapid
-  Reanimation, Wax Warband); any other power whose text acts during combat suppresses
-  that forecast, because omitting it simulates a different fight. Two traps: Firestone's
+  twelve powers. The original six are Swatting Insects, Wingmen, ALL Will Burn!,
+  Fragrant Phylactery, Rapid Reanimation and Wax Warband. Broodmother takes the
+  Whelp size from NUM_1 and Avenge progress from SCORE_VALUE_2. The four
+  Invocation tokens use BACON_HERO_POWER_ACTIVATED. For active Embrace Your
+  Rage, freeze the transition boards, emit CombatAwaitingSummon and wait for a
+  PLAY minion matching the power’s CREATOR and controller. Deliver CombatStart
+  with only the summon ID added to the power. The first attack or the end of
+  combat closes the window. Never reuse a previous roll for a shop estimate.
+  See `docs/superpowers/specs/2026-12-28-combat-prediction-coverage-design.md`.
+  Other powers whose text acts during combat suppress the forecast. Firestone's
   converter reads `used` off `BACON_HERO_POWER_ACTIVATED`, not `EXHAUSTED` — but the
   *friendly* snapshot reads the recruit-phase power entity, which never carries it,
   while the opponent's reads a combat copy that does. And a power whose state predates
   being recorded (Wax Warband's `NUM_3`) fails closed rather than simulate at the
-  library's fallback. Sending the six lowered win Brier 0.158 → 0.082 on the 222 decided
+  library's fallback. Sending the original six lowered win Brier 0.158 → 0.082 on the 222 decided
   fights they unblocked. See `docs/superpowers/specs/2026-09-28-combat-hero-powers-design.md`.
 - **Restarting mid-game is safe and bounded — but only because catch-up does not
   simulate.** A fresh `Tailer` records the file size already present as a stable
@@ -580,7 +587,10 @@ tends to reintroduce a fixed bug.
 ## Odds accuracy workflow
 
 The mapper covers stats, keywords, tier, enchantments, hand, secrets, quests and their
-rewards, trinkets, and six allow-listed combat hero powers. Recruit-only unmapped features are already reflected in
+rewards, trinkets, and twelve allow-listed combat hero powers. The nullable
+`prediction_reason` on combats records the original failure, including startup
+catch-up. Older rows can only identify powers present on the boards. Recruit-only
+unmapped features are already reflected in
 the live snapshot and degrade accuracy at most. Known current-fight state is different:
 combat-active hero powers off the allow-list and card effects absent from the pinned
 Firestone package fail closed as unavailable. `bgtracker stats`

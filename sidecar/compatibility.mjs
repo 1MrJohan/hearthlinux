@@ -45,6 +45,13 @@ function inputEntities(input) {
             ...(side.player?.questEntities ?? []),
             ...(side.player?.questRewardEntities ?? []),
         );
+        // Embrace Your Rage supplies just an ID. Even a vanilla summon
+        // needs card data since it has no live stats on the starting board.
+        for (const power of side.player?.heroPowers ?? []) {
+            if (power?.cardId === 'TB_BaconShop_HP_103' && power.used && power.info) {
+                result.push({ cardId: power.info, requiresData: true });
+            }
+        }
         for (const minion of minions) result.push(...(minion.enchantments ?? []));
     }
     return result;
@@ -63,7 +70,7 @@ export function checkBattleCompatibility(input, allCards, implementedCards) {
         // behavior needs metadata for tribes, premium variants and summoned
         // IDs; conversely, a tracker-marked combat effect needs actual package
         // code, whether registered in cardMappings or a legacy switch table.
-        if (!card?.id && implemented) {
+        if (!card?.id && (implemented || entity.requiresData)) {
             missingData.add(cardId);
         }
         if (combatCards.has(cardId) && !implemented) unsupported.add(cardId);

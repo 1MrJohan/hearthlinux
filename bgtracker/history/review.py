@@ -19,7 +19,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 
-from bgtracker.history.db import HistoryDB
+from bgtracker.data import cards
+from bgtracker.history.db import HistoryDB, board_from_json
+from bgtracker.state.game import BoardSnapshot, PlayerBoard
+from bgtracker.strategy import composition
 
 BUCKETS = ("day", "week", "month")
 
@@ -54,6 +57,38 @@ class CombatRow:
     predicted_loss: float | None
     outcome: str | None    # 'win' | 'tie' | 'loss' | 'ghost' | None
     is_ghost: bool
+    eliminated: bool = False
+    lethal: float | None = None
+    prediction_reason: str | None = None
+    power_context: tuple[str, ...] = ()
+
+    def missing_odds(self) -> str:
+        if self.prediction_reason:
+            return self.prediction_reason
+        # Legacy rows predate error recording. Board contents are evidence
+        # of what was present, never proof of why that run had no forecast.
+        context = ", ".join(cards.name(p) for p in self.power_context)
+        return "reason not recorded" + (f" · {context} present" if context else "")
+
+    @property
+    def likelihood(self) -> float | None:
+        if self.is_ghost:
+            return None
+        return {"win": self.predicted_win, "tie": self.predicted_tie,
+                "loss": self.predicted_loss}.get(self.outcome)
+
+    def verdict(self) -> str:
+        if self.is_ghost:
+            return "Ghost fight"
+        if self.eliminated and self.lethal is not None:
+            prefix = "Unexpected elimination" if self.lethal < 10 else "Eliminated"
+            return f"{prefix} · {self.lethal:.1f}% lethal"
+        if self.likelihood is None:
+            return self.outcome or "Outcome unknown"
+        rare = ""
+        if self.likelihood < 10:
+            rare = {"win": "Lucky ", "loss": "Unlucky ", "tie": "Rare "}[self.outcome]
+        return f"{rare}{self.outcome} · {self.likelihood:.1f}% predicted"
 
 
 def _local(stamp: str, tz: tzinfo | None) -> datetime:
@@ -204,7 +239,12 @@ def game_detail(db: HistoryDB, game_id: int) -> list[CombatRow]:
     """One game's combats in turn order."""
     rows = db.conn.execute(
         "SELECT turn, opponent_hero, predicted_win, predicted_tie, predicted_loss,"
-        " outcome, COALESCE(opponent_is_ghost, 0)"
+        " outcome, COALESCE(opponent_is_ghost, 0), friendly_eliminated, predicted_lost_lethal,"
+        " prediction_reason,"
+        " CASE WHEN predicted_win IS NULL AND prediction_reason IS NULL AND json_valid(my_board)"
+        " THEN json_extract(my_board, '$.hero_power_id') END,"
+        " CASE WHEN predicted_win IS NULL AND prediction_reason IS NULL AND json_valid(opp_board)"
+        " THEN json_extract(opp_board, '$.hero_power_id') END"
         " FROM combats WHERE game_id = ? ORDER BY turn",
         (game_id,),
     ).fetchall()
@@ -216,7 +256,57 @@ def game_detail(db: HistoryDB, game_id: int) -> list[CombatRow]:
             predicted_tie=tie,
             predicted_loss=loss,
             outcome=outcome,
-            is_ghost=bool(ghost),
+            is_ghost=bool(ghost), eliminated=bool(elim), lethal=lethal,
+            prediction_reason=reason,
+            power_context=tuple(dict.fromkeys(p for p in (mine, theirs) if p)),
         )
-        for turn, opp, win, tie, loss, outcome, ghost in rows
+        for turn, opp, win, tie, loss, outcome, ghost, elim, lethal, reason, mine, theirs in rows
     ]
+
+
+def replay(db: HistoryDB, game_id: int) -> list[tuple[CombatRow, BoardSnapshot, bool]]:
+    rows = db.conn.execute(
+        "SELECT turn, my_board, opp_board, damage_cap FROM combats WHERE game_id=? ORDER BY turn",
+        (game_id,),
+    )
+    boards = {turn: (mine, theirs, cap) for turn, mine, theirs, cap in rows}
+    result = []
+    for fight in game_detail(db, game_id):
+        if fight.turn in boards:
+            mine, theirs, cap = boards[fight.turn]
+            snapshot = BoardSnapshot(fight.turn, board_from_json(mine),
+                                     board_from_json(theirs), cap or 0)
+            result.append((fight, snapshot, cap is not None))
+    return result
+
+
+def recap(db: HistoryDB, game_id: int) -> tuple[str, PlayerBoard | None]:
+    fights = game_detail(db, game_id)
+    if not fights:
+        return "", None
+    final = fights[-1]
+    known = [f for f in fights if f.likelihood is not None]
+    key = min(known, key=lambda f: f.likelihood) if known else final
+    turns = [key, final] if key != final else [final]
+    row = db.conn.execute(
+        "SELECT my_board FROM combats WHERE game_id=? AND turn=?", (game_id, final.turn)
+    ).fetchone()
+    return "\n".join(f"T{f.turn} · {f.verdict()}" for f in turns), board_from_json(row[0]) if row else None
+
+
+def breakdown(db: HistoryDB) -> list[tuple[str, str, int, float, float]]:
+    """Placed games only. Never substitute an earlier board for a missing final turn."""
+    groups = {}
+    for hero, place, raw in db.conn.execute(
+        "SELECT g.hero_card_id, g.placement, c.my_board FROM games g LEFT JOIN combats c"
+        " ON c.game_id=g.id AND c.turn=g.final_turn WHERE g.placement IS NOT NULL"
+    ):
+        groups.setdefault(("Hero", cards.name(hero)), []).append(place)
+        board = board_from_json(raw)
+        label = composition(board) if board else "No final board"
+        groups.setdefault(("Composition", label), []).append(place)
+    return sorted(
+        [(kind, label, len(ps), sum(ps)/len(ps), 100*sum(p <= 4 for p in ps)/len(ps))
+         for (kind, label), ps in groups.items()],
+        key=lambda r: (r[0], -r[2], r[1]),
+    )

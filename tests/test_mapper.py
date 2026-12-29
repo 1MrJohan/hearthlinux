@@ -120,9 +120,8 @@ def test_deity_secret_without_its_deity_fails_closed():
 
 def test_combat_hero_power_fails_closed_instead_of_returning_wrong_odds(monkeypatch):
     """Wingmen was the cause of a recorded 100%-win forecast that actually
-    lost: sending no power simulated a different fight. A power whose state is
-    not modeled (Embrace Your Rage needs the summoned minion's id) still must
-    block rather than be dropped."""
+    lost. Embrace Your Rage likewise needs the activation state, which older
+    rows did not record. Dropping the power would simulate a different fight."""
     snap = snapshot_from_synthetic()
     snap = replace(
         snap,
@@ -138,7 +137,7 @@ def test_combat_hero_power_fails_closed_instead_of_returning_wrong_odds(monkeypa
     )
 
     assert simulation_blocker(snap) == (
-        "combat hero power not modeled: TB_BaconShop_HP_103"
+        "hero power state not recorded: TB_BaconShop_HP_103"
     )
     assert to_battle_info(snap) is None
 

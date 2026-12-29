@@ -285,3 +285,15 @@ def test_reconfigure_is_a_no_op_when_nothing_moved():
         return moved, sim.spawned
 
     assert asyncio.run(run()) == (False, [])
+
+
+def test_layout_reset_respects_selected_profile(service):
+    service.cfg.extra.update(pos_guide_x=9, pos_laptop_guide_x=85, pos_wide_hud_y=55)
+    service.set("overlay_profile", "laptop")
+    service.reset_panel_positions()
+    assert service.cfg.extra == {"pos_guide_x": 9, "pos_wide_hud_y": 55}
+    service.set("overlay_profile", "default")
+    service.reset_panel_positions()
+    assert service.cfg.extra == {"pos_wide_hud_y": 55}
+    service.reset_all()
+    assert service.cfg.extra == {}
